@@ -48,6 +48,8 @@ export class NotificationStore {
   private running = false;
   /** Pages that want every fresh /conversations result (one request feeds bell + Inbox) */
   private listeners = new Set<(items: any[]) => void>();
+  /** One shared audio context, unlocked by the first click/key so later chimes are not blocked */
+  private audioCtx: AudioContext | null = null;
 
   get unreadCount(): number {
     return this.items.filter((n) => n.unread).length;
@@ -64,6 +66,28 @@ export class NotificationStore {
       /* storage unavailable */
     }
     this.permission = 'Notification' in window ? Notification.permission : 'unsupported';
+    // Browsers only allow sound after the person has interacted with the page once
+    const unlock = () => {
+      this.getAudio();
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+    window.addEventListener('pointerdown', unlock);
+    window.addEventListener('keydown', unlock);
+  }
+
+  private getAudio(): AudioContext | null {
+    try {
+      if (!this.audioCtx) {
+        const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+        if (!AudioCtx) return null;
+        this.audioCtx = new AudioCtx();
+      }
+      if (this.audioCtx.state === 'suspended') this.audioCtx.resume().catch(() => {});
+      return this.audioCtx;
+    } catch {
+      return null;
+    }
   }
 
   toggleSound() {
@@ -102,24 +126,57 @@ export class NotificationStore {
     }
   }
 
+  /**
+   * New-message ring: a bright two-note bell ("ding-dong") played twice, about 1.3 s, loud and easy
+   * to tell apart from other apps. Synthesized, so there is no sound file to load.
+   */
   playChime() {
     if (!this.soundEnabled || typeof window === 'undefined') return;
+    const ctx = this.getAudio();
+    if (!ctx) return;
     try {
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      if (!AudioCtx) return;
-      const ctx = new AudioCtx();
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(587.33, ctx.currentTime);
-      osc.frequency.setValueAtTime(880.0, ctx.currentTime + 0.08);
-      gain.gain.setValueAtTime(0.16, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.35);
-      osc.start(ctx.currentTime);
-      osc.stop(ctx.currentTime + 0.35);
-      osc.onended = () => ctx.close().catch(() => {});
+      // Compressor lets the bell be loud without clipping
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.setValueAtTime(-12, ctx.currentTime);
+      comp.ratio.setValueAtTime(6, ctx.currentTime);
+      const master = ctx.createGain();
+      master.gain.setValueAtTime(0.9, ctx.currentTime);
+      comp.connect(master);
+      master.connect(ctx.destination);
+
+      const bell = (freq: number, at: number, length = 0.55) => {
+        // Fundamental + octave + a metallic overtone = a bell rather than a plain beep
+        for (const [mult, level, type] of [
+          [1, 0.75, 'triangle'],
+          [2, 0.3, 'sine'],
+          [2.76, 0.12, 'sine'],
+        ] as const) {
+          const osc = ctx.createOscillator();
+          const g = ctx.createGain();
+          osc.type = type;
+          osc.frequency.setValueAtTime(freq * mult, at);
+          g.gain.setValueAtTime(0.0001, at);
+          g.gain.exponentialRampToValueAtTime(level, at + 0.008);
+          g.gain.exponentialRampToValueAtTime(0.0001, at + length);
+          osc.connect(g);
+          g.connect(comp);
+          osc.start(at);
+          osc.stop(at + length + 0.02);
+        }
+      };
+
+      const t = ctx.currentTime + 0.02;
+      bell(1318.5, t); // E6 — ding
+      bell(987.77, t + 0.16); // B5 — dong
+      bell(1318.5, t + 0.62);
+      bell(987.77, t + 0.78, 0.6);
+      setTimeout(() => {
+        try {
+          master.disconnect();
+        } catch {
+          /* already gone */
+        }
+      }, 1600);
     } catch {
       /* audio blocked until the user interacts with the page */
     }
