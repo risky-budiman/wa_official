@@ -33,8 +33,6 @@ export const users = mysqlTable('users', {
   role: mysqlEnum('role', userRoleEnum).notNull().default('AGENT'),
   status: mysqlEnum('status', userStatusEnum).notNull().default('ACTIVE'),
   isOnline: boolean('is_online').default(false),
-  // Last heartbeat from an open app tab; an "Online" user without one for a few minutes is set Offline
-  lastSeenAt: datetime('last_seen_at'),
   isPrimaryAdmin: boolean('is_primary_admin').default(false),
   maxActiveChats: int('max_active_chats').default(10),
   createdAt: datetime('created_at').default(sql`CURRENT_TIMESTAMP`).notNull(),

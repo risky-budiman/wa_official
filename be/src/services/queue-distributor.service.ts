@@ -15,7 +15,6 @@ import { activityLogs, conversations, messages, organizations, users } from '../
 import { WebhookProcessor } from '../modules/webhook/webhook.processor';
 import { windowStillOpen } from '../modules/conversations/conversation.service';
 import { normalizeAssignmentRules } from './assignment-rules';
-import { markStaleUsersOffline } from './presence';
 
 const running = new Set<string>();
 
@@ -87,12 +86,6 @@ export class QueueDistributorService {
   }
 
   static async runCycle() {
-    // First drop people whose app is gone, so nothing is handed to them
-    try {
-      await markStaleUsersOffline();
-    } catch (err: any) {
-      console.warn('⚠️ Presence sweep:', err?.message || err);
-    }
     const orgs = await db.select({ id: organizations.id }).from(organizations);
     for (const org of orgs) {
       try {
