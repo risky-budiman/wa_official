@@ -236,7 +236,7 @@ export class AuthService {
     // Update online status for tenant agent
     await db
       .update(users)
-      .set({ isOnline: true })
+      .set({ isOnline: true, lastSeenAt: new Date() })
       .where(eq(users.id, user.id));
 
     return {

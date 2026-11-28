@@ -33,7 +33,8 @@ export class IdleReassignService {
   }
 
   private static async runForOrg(orgId: string, mode: 'AUTO' | 'MANUAL', minutes: number, now: number) {
-    // Owned, active chats where the customer spoke last; firstUnansweredAt = their first message since our last reply
+    // Owned, active chats; firstUnansweredAt = the customer's first message since a PERSON last replied.
+    // Bot / auto-replies do not count: a chat the bot answered before an agent got it still needs that agent.
     const candidates = await db
       .select({
         id: conversations.id,
@@ -47,6 +48,7 @@ export class IdleReassignService {
               SELECT MAX(o.created_at) FROM messages o
               WHERE o.conversation_id = ${conversations.id} AND o.direction = 'OUTBOUND'
                 AND COALESCE(o.is_internal_note, 0) = 0
+                AND o.sender_type IN ('AGENT', 'SUPERVISOR', 'ADMINISTRATOR')
             ), '1970-01-01')
         )`,
       })

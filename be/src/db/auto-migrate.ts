@@ -224,6 +224,24 @@ export async function autoMigrateSchema(): Promise<void> {
       }
     }
 
+    // 10. users.last_seen_at (presence heartbeat). Users already Online get a fresh value so the
+    // presence sweep does not log them out before their open tab sends its first heartbeat.
+    try {
+      const cols = rowsOf(
+        await db.execute(sql`
+          SELECT COLUMN_NAME FROM information_schema.COLUMNS
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'users' AND COLUMN_NAME = 'last_seen_at'
+        `)
+      );
+      if (cols.length === 0) {
+        await db.execute(sql`ALTER TABLE users ADD COLUMN last_seen_at DATETIME NULL`);
+        await db.execute(sql`UPDATE users SET last_seen_at = NOW() WHERE is_online = 1`);
+        console.log('🧩 users.last_seen_at ditambahkan.');
+      }
+    } catch (err: any) {
+      console.warn('⚠️ users.last_seen_at migration notice:', err?.message || err);
+    }
+
     // 6. Deleting a user who created a broadcast failed (FK was NO ACTION in older databases)
     try {
       await ensureFkSetNull('broadcast_campaigns', 'created_by_id', 'users', 'VARCHAR(36)');

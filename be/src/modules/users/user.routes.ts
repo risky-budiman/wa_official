@@ -198,7 +198,11 @@ export class UserService {
     if (takesNewSeat) await assertSeatAvailable(orgId, userId);
     if (body.role !== undefined) updatePayload.role = body.role;
     if (body.status !== undefined) updatePayload.status = body.status;
-    if (body.isOnline !== undefined) updatePayload.isOnline = body.isOnline;
+    if (body.isOnline !== undefined) {
+      updatePayload.isOnline = body.isOnline;
+      // Gives the person the presence grace period; their open tab's heartbeat keeps it fresh
+      if (body.isOnline) updatePayload.lastSeenAt = new Date();
+    }
     if (body.maxActiveChats !== undefined) updatePayload.maxActiveChats = body.maxActiveChats;
     if (body.teamId !== undefined) updatePayload.teamId = body.teamId;
     if (body.password) {
@@ -336,6 +340,19 @@ export const userRoutes = new Elysia({ prefix: '/users' })
       }),
     }
   )
+
+  // ─── POST /users/me/heartbeat ──────────────
+  // Sent every minute by an open app tab. Returns the stored status so a tab that was asleep
+  // learns it was set Offline by the presence sweep.
+  .post('/me/heartbeat', async ({ user, set }) => {
+    if (!user) {
+      set.status = 401;
+      return { success: false, error: 'Unauthorized' };
+    }
+    await db.update(users).set({ lastSeenAt: new Date() }).where(eq(users.id, user.id));
+    const [row] = await db.select({ isOnline: users.isOnline }).from(users).where(eq(users.id, user.id)).limit(1);
+    return { success: true, isOnline: Boolean(row?.isOnline) };
+  })
 
   // ─── PATCH /users/:id ──────────────────────
   .patch('/:id', async ({ user, params, body, set }) => {

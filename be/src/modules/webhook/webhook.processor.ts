@@ -17,6 +17,7 @@ import {
   messageTemplates,
   broadcastCampaigns
 } from '../../db/schema';
+import { isPresent } from '../../services/presence';
 import { ChatbotService } from '../../services/chatbot.service';
 import { extractMessageContent } from '../../services/message-content';
 import { CoexistenceSync } from '../../services/coexistence-sync';
@@ -51,6 +52,7 @@ export class WebhookProcessor {
           id: users.id,
           fullName: users.fullName,
           isOnline: users.isOnline,
+          lastSeenAt: users.lastSeenAt,
           role: users.role,
         })
         .from(users)
@@ -64,8 +66,9 @@ export class WebhookProcessor {
 
       if (activeAgents.length === 0) return null;
 
-      // Only assign to agents who are currently ONLINE (isOnline = true)
-      const onlinePool = activeAgents.filter((a) => a.isOnline && a.id !== opts.excludeUserId);
+      // Only assign to agents who are ONLINE and whose app is really open (recent heartbeat)
+      const now = Date.now();
+      const onlinePool = activeAgents.filter((a) => a.isOnline && isPresent(a.lastSeenAt, now) && a.id !== opts.excludeUserId);
       if (onlinePool.length === 0) {
         // All agents are offline -> Return null so chat enters UNASSIGNED / PENDING queue for manual pickup
         return null;
