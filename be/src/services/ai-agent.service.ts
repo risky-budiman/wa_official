@@ -8,6 +8,9 @@ import {
   rankGeminiModels,
   isRetiredModelError,
   isTransientGeminiError,
+  isQuotaError,
+  quotaCooldownMs,
+  summarizeGeminiError,
   geminiBackoffMs,
 } from './gemini-models';
 
@@ -204,7 +207,7 @@ export class AiAgentService {
     // Whole call must stay short: a customer is waiting on WhatsApp
     const deadline = Date.now() + 30_000;
     const MAX_ATTEMPTS_PER_MODEL = 2;
-    const failures: { model: string; message: string; transient: boolean }[] = [];
+    const failures: { model: string; message: string; transient: boolean; quota: boolean }[] = [];
 
     for (const m of uniqueModels) {
       for (let attempt = 1; attempt <= MAX_ATTEMPTS_PER_MODEL; attempt++) {
@@ -243,8 +246,11 @@ export class AiAgentService {
         const transient = isTransientGeminiError(status, message);
         console.warn(`⚠️ Gemini model ${m} failed (attempt ${attempt}, HTTP ${status || '-'}):`, message);
 
+        const quota = isQuotaError(status, message);
         // Retired for this key → skip it for a day instead of retrying on every message
         if (isRetiredModelError(message)) geminiMemory.retire(apiKey, m);
+        // Quota used up / not in this key's plan → skip until Google says it resets
+        else if (quota) geminiMemory.retire(apiKey, m, quotaCooldownMs(message));
 
         if (transient && attempt < MAX_ATTEMPTS_PER_MODEL) {
           const wait = geminiBackoffMs(attempt);
@@ -255,7 +261,7 @@ export class AiAgentService {
         }
 
         if (transient) geminiMemory.markBusy(apiKey, m); // next messages try other models first
-        failures.push({ model: m, message, transient });
+        failures.push({ model: m, message: summarizeGeminiError(status, message), transient, quota });
         break; // next model
       }
     }
@@ -263,15 +269,18 @@ export class AiAgentService {
     if (failures.length === 0) {
       throw new Error('Gemini API Error: Tidak ada model yang merespon');
     }
-    const detail = failures.map((f) => `${f.model}: ${f.message}`).join(' | ');
+    const detail = failures.map((f) => `${f.model}: ${f.message}`).join('; ');
+    let hint = '';
     if (failures.every((f) => f.transient)) {
-      throw new Error(
-        `Gemini API Error: Server Google sedang sibuk untuk semua model yang dicoba (${failures
-          .map((f) => f.model)
-          .join(', ')}). Ini gangguan sementara dari Google — coba lagi beberapa saat lagi. Detail: ${detail}`
-      );
+      hint = ' Server Google sedang sibuk — ini gangguan sementara, coba lagi beberapa saat lagi.';
+    } else if (failures.every((f) => f.quota)) {
+      hint =
+        ' Kuota API key Gemini habis. Tunggu kuota direset, aktifkan billing di Google AI Studio, atau pakai API key lain.';
+    } else if (failures.every((f) => f.quota || f.transient)) {
+      hint =
+        ' Sebagian model kuotanya habis dan sisanya sedang sibuk. Coba lagi sebentar, atau pilih model yang masih ada kuotanya (mis. varian flash-lite) di Pengaturan AI.';
     }
-    throw new Error(`Gemini API Error: ${detail}`);
+    throw new Error(`Gemini API Error: ${detail}.${hint}`);
   }
 
   /**

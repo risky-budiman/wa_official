@@ -47,6 +47,52 @@ export function isTransientGeminiError(status: number, message: string): boolean
   );
 }
 
+export function isQuotaError(status: number, message: string): boolean {
+  return status === 429 || /(exceeded your current quota|quota exceeded|resource.?exhausted|rate limit)/i.test(message || '');
+}
+
+/** "Please retry in 15h21m7.01s" / "retry in 55s" → ms, or null. */
+export function parseRetryDelayMs(message: string): number | null {
+  const m = (message || '').match(/retry in\s+(?:(\d+)h)?(?:(\d+)m(?!s))?(?:([\d.]+)s)?/i);
+  if (!m || (!m[1] && !m[2] && !m[3])) return null;
+  return Math.round(((+(m[1] || 0) * 60 + +(m[2] || 0)) * 60 + +(m[3] || 0)) * 1000);
+}
+
+/**
+ * How long to leave a model alone after a quota error. "limit: 0" means this key's plan has no
+ * access to the model at all (e.g. free tier) → a day. Otherwise wait as long as Google says
+ * (capped at a day), or a minute when it doesn't say.
+ */
+export function quotaCooldownMs(message: string): number {
+  if (/limit:\s*0\b/.test(message || '')) return 24 * HOUR;
+  const delay = parseRetryDelayMs(message);
+  return Math.min(Math.max(delay ?? 60_000, 30_000), 24 * HOUR);
+}
+
+/** One short Indonesian line instead of Google's multi-paragraph error. */
+export function summarizeGeminiError(status: number, message: string): string {
+  if (isQuotaError(status, message)) {
+    if (/limit:\s*0\b/.test(message)) {
+      return /free.?tier/i.test(message)
+        ? 'tidak tersedia di paket gratis (Free Tier) API key ini'
+        : 'kuota model ini 0 untuk API key ini';
+    }
+    const delay = parseRetryDelayMs(message);
+    const wait = delay ? ` — coba lagi dalam ${formatWait(delay)}` : '';
+    const scope = /per day/i.test(message) ? 'harian ' : '';
+    return `kuota ${scope}habis${wait}`;
+  }
+  if (/high demand|overloaded/i.test(message)) return 'server Google sedang sibuk (high demand)';
+  return message.length > 200 ? `${message.slice(0, 200)}…` : message;
+}
+
+function formatWait(ms: number): string {
+  const min = Math.ceil(ms / 60_000);
+  if (min < 60) return `${min} menit`;
+  const h = Math.floor(min / 60);
+  return `${h} jam${min % 60 ? ` ${min % 60} menit` : ''}`;
+}
+
 /** Delay before retry n (1-based): ~0.8s, ~1.6s … with jitter so parallel chats don't retry in lockstep. */
 export function geminiBackoffMs(attempt: number): number {
   return Math.round(800 * 2 ** (attempt - 1) * (0.75 + Math.random() * 0.5));
@@ -72,8 +118,9 @@ export const geminiMemory = {
   remember(apiKey: string, model: string) {
     lastGood.set(keyId(apiKey), model);
   },
-  retire(apiKey: string, model: string) {
-    retired.set(`${keyId(apiKey)}:${model}`, Date.now() + 24 * HOUR);
+  /** Skip this model for this key for `forMs` (default a day: retired / no access). */
+  retire(apiKey: string, model: string, forMs = 24 * HOUR) {
+    retired.set(`${keyId(apiKey)}:${model}`, Date.now() + forMs);
     if (lastGood.get(keyId(apiKey)) === model) lastGood.delete(keyId(apiKey));
   },
   /** Model answered "high demand"/5xx: try other models first for the next couple of minutes. */
@@ -90,13 +137,12 @@ export const geminiMemory = {
     const isRetired = (m: string) => (retired.get(`${k}:${m}`) || 0) > now;
     const isBusy = (m: string) => (busyUntil.get(`${k}:${m}`) || 0) > now;
     const ranked = rankGeminiModels(available);
-    const order = Array.from(
-      new Set(
-        [preferred, lastGood.get(k), ...ranked].filter(
-          (m): m is string => !!m && available.includes(m) && !isRetired(m)
-        )
-      )
+    const candidates = Array.from(
+      new Set([preferred, lastGood.get(k), ...ranked].filter((m): m is string => !!m && available.includes(m)))
     );
+    let order = candidates.filter((m) => !isRetired(m));
+    // Everything is on cooldown (e.g. quota used up): still try, in case billing/quota changed meanwhile
+    if (order.length === 0) order = candidates;
     return [...order.filter((m) => !isBusy(m)), ...order.filter(isBusy)].slice(0, 4);
   },
 };

@@ -4,6 +4,10 @@ import {
   rankGeminiModels,
   isRetiredModelError,
   isTransientGeminiError,
+  isQuotaError,
+  parseRetryDelayMs,
+  quotaCooldownMs,
+  summarizeGeminiError,
   geminiBackoffMs,
   geminiMemory,
 } from '../src/services/gemini-models';
@@ -76,6 +80,33 @@ describe('isTransientGeminiError', () => {
     expect(isTransientGeminiError(429, 'You exceeded your current quota')).toBe(false);
     expect(isTransientGeminiError(400, 'API key not valid. Please pass a valid API key.')).toBe(false);
     expect(isTransientGeminiError(404, 'This model models/gemini-2.5-flash is no longer available to new users.')).toBe(false);
+  });
+  test('quota errors: cooldown and short summary', () => {
+    const noAccess =
+      'You exceeded your current quota. * Quota exceeded for metric: generate_content_free_tier_requests, limit: 0, model: gemini-4-carbon, description: Generate content requests per day limit exceeded on Free Tier. Please retry in 15h21m7.019200858s.';
+    const daily = 'You exceeded your current quota. limit: 250, per day limit exceeded. Please retry in 2h5m3.1s.';
+    const minute = 'You exceeded your current quota. limit: 10. Please retry in 41.2s.';
+    expect(isQuotaError(429, 'x')).toBe(true);
+    expect(isQuotaError(0, noAccess)).toBe(true);
+    expect(isQuotaError(503, 'This model is currently experiencing high demand.')).toBe(false);
+    expect(parseRetryDelayMs(noAccess)).toBe(55_267_019);
+    expect(parseRetryDelayMs(minute)).toBe(41200);
+    expect(parseRetryDelayMs('no hint')).toBeNull();
+    expect(quotaCooldownMs(noAccess)).toBe(24 * 60 * 60 * 1000);
+    expect(quotaCooldownMs(daily)).toBe(((2 * 60 + 5) * 60 + 3.1) * 1000);
+    expect(quotaCooldownMs(minute)).toBe(41200);
+    expect(quotaCooldownMs('You exceeded your current quota')).toBe(60_000);
+    expect(summarizeGeminiError(429, noAccess)).toBe('tidak tersedia di paket gratis (Free Tier) API key ini');
+    expect(summarizeGeminiError(429, daily)).toBe('kuota harian habis — coba lagi dalam 2 jam 6 menit');
+    expect(summarizeGeminiError(429, minute)).toBe('kuota habis — coba lagi dalam 1 menit');
+    expect(summarizeGeminiError(503, 'This model is currently experiencing high demand.')).toBe(
+      'server Google sedang sibuk (high demand)'
+    );
+  });
+  test('everything on cooldown → still tried rather than giving up', () => {
+    const key = 'cool-key-mnbvcxzlkjhg';
+    for (const m of LIST) geminiMemory.retire(key, m, 60_000);
+    expect(geminiMemory.plan(key, LIST)[0]).toBe('gemini-3.8-flash');
   });
   test('backoff grows and has jitter bounds', () => {
     for (let i = 0; i < 20; i++) {
