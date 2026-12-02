@@ -35,10 +35,29 @@ export function isRetiredModelError(message: string): boolean {
   return /(no longer available|not found|is not supported|deprecated|has been discontinued|does not exist)/i.test(message || '');
 }
 
+/**
+ * Errors that pass on their own within seconds (Google overloaded / hiccup): worth a short
+ * retry of the same model. Quota/rate limits (429) are not included: retrying a few seconds
+ * later almost never helps, so those move straight on to the next model.
+ */
+export function isTransientGeminiError(status: number, message: string): boolean {
+  if (status === 500 || status === 502 || status === 503 || status === 504) return true;
+  return /(high demand|overloaded|unavailable|try again later|internal error|deadline exceeded|timed? ?out|fetch failed|ECONNRESET|socket hang up)/i.test(
+    message || ''
+  );
+}
+
+/** Delay before retry n (1-based): ~0.8s, ~1.6s … with jitter so parallel chats don't retry in lockstep. */
+export function geminiBackoffMs(attempt: number): number {
+  return Math.round(800 * 2 ** (attempt - 1) * (0.75 + Math.random() * 0.5));
+}
+
 const HOUR = 60 * 60 * 1000;
+const BUSY_COOLDOWN = 2 * 60 * 1000;
 const listCache = new Map<string, { at: number; models: string[] }>();
 const lastGood = new Map<string, string>();
 const retired = new Map<string, number>(); // `${key}:${model}` → until
+const busyUntil = new Map<string, number>(); // `${key}:${model}` → until (overloaded recently)
 
 const keyId = (apiKey: string) => apiKey.slice(-12);
 
@@ -57,14 +76,27 @@ export const geminiMemory = {
     retired.set(`${keyId(apiKey)}:${model}`, Date.now() + 24 * HOUR);
     if (lastGood.get(keyId(apiKey)) === model) lastGood.delete(keyId(apiKey));
   },
-  /** Order to try: preferred (if usable) → last model that worked → ranked list; retired skipped; max 4. */
+  /** Model answered "high demand"/5xx: try other models first for the next couple of minutes. */
+  markBusy(apiKey: string, model: string) {
+    busyUntil.set(`${keyId(apiKey)}:${model}`, Date.now() + BUSY_COOLDOWN);
+  },
+  /**
+   * Order to try: preferred (if usable) → last model that worked → ranked list; retired skipped;
+   * models that were overloaded in the last minutes go after the others; max 4.
+   */
   plan(apiKey: string, available: string[], preferred?: string): string[] {
     const k = keyId(apiKey);
-    const isRetired = (m: string) => (retired.get(`${k}:${m}`) || 0) > Date.now();
+    const now = Date.now();
+    const isRetired = (m: string) => (retired.get(`${k}:${m}`) || 0) > now;
+    const isBusy = (m: string) => (busyUntil.get(`${k}:${m}`) || 0) > now;
     const ranked = rankGeminiModels(available);
-    const order = [preferred, lastGood.get(k), ...ranked].filter(
-      (m): m is string => !!m && available.includes(m) && !isRetired(m)
+    const order = Array.from(
+      new Set(
+        [preferred, lastGood.get(k), ...ranked].filter(
+          (m): m is string => !!m && available.includes(m) && !isRetired(m)
+        )
+      )
     );
-    return Array.from(new Set(order)).slice(0, 4);
+    return [...order.filter((m) => !isBusy(m)), ...order.filter(isBusy)].slice(0, 4);
   },
 };

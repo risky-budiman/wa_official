@@ -3,7 +3,13 @@
 // ===========================================
 
 import type { OperatingHoursConfig } from '../db/schema/organizations';
-import { geminiMemory, rankGeminiModels, isRetiredModelError } from './gemini-models';
+import {
+  geminiMemory,
+  rankGeminiModels,
+  isRetiredModelError,
+  isTransientGeminiError,
+  geminiBackoffMs,
+} from './gemini-models';
 
 /** Default Claude model for the auto-responder (current Opus). */
 export const DEFAULT_CLAUDE_MODEL = 'claude-opus-5-5';
@@ -195,39 +201,77 @@ export class AiAgentService {
       },
     };
 
-    let lastError = '';
+    // Whole call must stay short: a customer is waiting on WhatsApp
+    const deadline = Date.now() + 30_000;
+    const MAX_ATTEMPTS_PER_MODEL = 2;
+    const failures: { model: string; message: string; transient: boolean }[] = [];
 
     for (const m of uniqueModels) {
-      try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${apiKey}`;
-        const res = await fetch(url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(bodyPayload),
-        });
+      for (let attempt = 1; attempt <= MAX_ATTEMPTS_PER_MODEL; attempt++) {
+        const remaining = deadline - Date.now();
+        if (remaining < 2_000) break;
 
-        const data = await res.json();
-        if (data?.error) {
-          lastError = data.error.message || JSON.stringify(data.error);
-          console.warn(`⚠️ Gemini model ${m} returned error:`, lastError);
-          // Retired for this key → skip it for a day instead of retrying on every message
-          if (isRetiredModelError(lastError)) geminiMemory.retire(apiKey, m);
-          continue; // Try next model in list
+        let status = 0;
+        let message = '';
+        try {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${apiKey}`;
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(bodyPayload),
+            signal: AbortSignal.timeout(Math.min(20_000, remaining)),
+          });
+          status = res.status;
+          const data: any = await res.json().catch(() => null);
+
+          if (res.ok && !data?.error) {
+            const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+            if (reply) {
+              console.log(`✨ Gemini successfully replied using model [${m}]${attempt > 1 ? ` (attempt ${attempt})` : ''}`);
+              geminiMemory.remember(apiKey, m);
+              return reply.trim();
+            }
+            // Answered but empty (e.g. blocked by safety filter) — another model may answer
+            message = `Jawaban kosong (${data?.candidates?.[0]?.finishReason || data?.promptFeedback?.blockReason || 'tanpa teks'})`;
+          } else {
+            message = data?.error?.message || `HTTP ${res.status} ${res.statusText}`.trim();
+          }
+        } catch (err: any) {
+          message = err?.name === 'TimeoutError' ? 'Timeout menunggu jawaban Gemini' : err?.message || 'Fetch error';
         }
 
-        const reply = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (reply) {
-          console.log(`✨ Gemini successfully replied using model [${m}]`);
-          geminiMemory.remember(apiKey, m);
-          return reply.trim();
+        const transient = isTransientGeminiError(status, message);
+        console.warn(`⚠️ Gemini model ${m} failed (attempt ${attempt}, HTTP ${status || '-'}):`, message);
+
+        // Retired for this key → skip it for a day instead of retrying on every message
+        if (isRetiredModelError(message)) geminiMemory.retire(apiKey, m);
+
+        if (transient && attempt < MAX_ATTEMPTS_PER_MODEL) {
+          const wait = geminiBackoffMs(attempt);
+          if (deadline - Date.now() > wait + 2_000) {
+            await new Promise((r) => setTimeout(r, wait));
+            continue; // same model once more — overload usually clears within seconds
+          }
         }
-      } catch (err: any) {
-        lastError = err.message || 'Fetch error';
-        console.warn(`⚠️ Error calling Gemini model ${m}:`, lastError);
+
+        if (transient) geminiMemory.markBusy(apiKey, m); // next messages try other models first
+        failures.push({ model: m, message, transient });
+        break; // next model
       }
     }
 
-    throw new Error(`Gemini API Error: ${lastError || 'Tidak ada model yang merespon'}`);
+    if (failures.length === 0) {
+      throw new Error('Gemini API Error: Tidak ada model yang merespon');
+    }
+    const detail = failures.map((f) => `${f.model}: ${f.message}`).join(' | ');
+    if (failures.every((f) => f.transient)) {
+      throw new Error(
+        `Gemini API Error: Server Google sedang sibuk untuk semua model yang dicoba (${failures
+          .map((f) => f.model)
+          .join(', ')}). Ini gangguan sementara dari Google — coba lagi beberapa saat lagi. Detail: ${detail}`
+      );
+    }
+    throw new Error(`Gemini API Error: ${detail}`);
   }
 
   /**
