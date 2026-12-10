@@ -51,6 +51,7 @@
     qualityLabel,
     reviewLabel,
     throughputLabel,
+    timezoneName,
     toneText,
   } from "$lib/utils/meta-status";
 
@@ -260,15 +261,27 @@
   let metaWabaRows = $derived.by((): MetaRow[] => {
     const w = metaTestResult?.data?.waba;
     if (!w) return [];
+    const errs = w._fieldErrors || {};
+    // Meta refused this field: say so, with Meta's own reason
+    const refused = (reason?: string | null): MetaLabel => ({
+      text: NOT_FROM_META,
+      hint: reason ? `Meta menolak: ${reason}` : undefined,
+      tone: "muted",
+    });
     return [
       { label: "Nama WABA", value: plain(w.name) },
       { label: "Review Akun WABA", value: reviewLabel(w.account_review_status) },
-      { label: "Verifikasi Bisnis", value: reviewLabel(w.business_verification_status) },
-      { label: "Mata Uang & Zona Waktu", value: plain([w.currency, w.timezone_id].filter(Boolean).join(" · ") || null) },
+      {
+        label: "Verifikasi Bisnis (Business Portfolio)",
+        value: errs.business_verification_status
+          ? refused(errs.business_verification_status)
+          : reviewLabel(w.business_verification_status),
+      },
+      { label: "Mata Uang & Zona Waktu", value: plain([w.currency, timezoneName(w.timezone_id)].filter(Boolean).join(" · ") || null) },
       {
         label: "Metode Pembayaran Meta",
         value: !w._fundingKnown
-          ? { text: NOT_FROM_META, hint: "Token tidak punya izin membaca data pembayaran.", tone: "muted" }
+          ? refused(errs.primary_funding_id)
           : w.primary_funding_id
             ? { text: "Terhubung", tone: "good" }
             : { text: "Belum terhubung", hint: "Tambahkan metode pembayaran di Meta Business Suite agar template berbayar bisa dikirim.", tone: "warn" },

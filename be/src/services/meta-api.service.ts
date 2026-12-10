@@ -44,16 +44,27 @@ export class MetaApiService {
    * in their own request. Returns null when Meta refuses.
    */
   static async fetchOptionalFields(nodeId: string, fields: string, accessToken: string): Promise<Record<string, any> | null> {
-    if (!nodeId || !accessToken) return null;
+    return (await this.fetchFieldsResult(nodeId, fields, accessToken)).data;
+  }
+
+  /** Like fetchOptionalFields, but keeps Meta's reason when it refuses (for showing to admins). */
+  static async fetchFieldsResult(
+    nodeId: string,
+    fields: string,
+    accessToken: string
+  ): Promise<{ data: Record<string, any> | null; error: string | null }> {
+    if (!nodeId || !accessToken) return { data: null, error: 'ID / token kosong' };
     try {
       const res = await fetch(`${this.baseUrl}/${nodeId}?fields=${fields}`, {
         headers: { Authorization: `Bearer ${accessToken}` },
       });
       const data: any = await res.json();
-      if (!res.ok || data?.error) return null;
-      return data;
-    } catch {
-      return null;
+      if (!res.ok || data?.error) {
+        return { data: null, error: data?.error?.message || `HTTP ${res.status}` };
+      }
+      return { data, error: null };
+    } catch (err: any) {
+      return { data: null, error: err?.message || 'Meta tidak bisa dihubungi' };
     }
   }
 

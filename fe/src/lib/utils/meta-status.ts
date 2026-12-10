@@ -125,7 +125,7 @@ export function reviewLabel(status?: string | null): MetaLabel {
   if (!status) return missing();
   const s = String(status).toUpperCase();
   if (s === 'APPROVED' || s === 'VERIFIED') return { text: s, tone: 'good' };
-  if (s === 'PENDING' || s === 'NOT_VERIFIED' || s === 'UNVERIFIED' || s === 'PENDING_SUBMISSION') return { text: s, tone: 'warn' };
+  if (['PENDING', 'NOT_VERIFIED', 'UNVERIFIED', 'PENDING_SUBMISSION', 'PENDING_NEED_MORE_INFO'].includes(s)) return { text: s, tone: 'warn' };
   return { text: s, tone: 'bad' };
 }
 
@@ -138,4 +138,22 @@ export function isNumberVerified(code?: string | null, phoneStatus?: string | nu
   if (!c || c === 'VERIFIED') return true;
   if (c === 'EXPIRED') return !phoneStatus || String(phoneStatus).toUpperCase() === 'CONNECTED';
   return false;
+}
+
+// Meta timezone ids (Marketing API "timezone ids" list, which the WABA reference points to)
+const TIMEZONES: Record<string, string> = {
+  '66': 'Asia/Jakarta (WIB)',
+  '67': 'Asia/Makassar (WITA)',
+  '68': 'Asia/Jayapura (WIT)',
+  '95': 'Asia/Kuala_Lumpur',
+  '128': 'Asia/Singapore',
+  '132': 'Asia/Bangkok',
+  '474': 'UTC',
+};
+
+/** WABA timezone_id → readable name; unknown ids are shown as the raw id. */
+export function timezoneName(id?: string | number | null): string | null {
+  if (id === null || id === undefined || id === '') return null;
+  const key = String(id);
+  return TIMEZONES[key] || `timezone_id ${key}`;
 }

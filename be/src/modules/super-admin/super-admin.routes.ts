@@ -951,12 +951,23 @@ export const superAdminRoutes = new Elysia({ prefix: '/super-admin' })
             if (!wabaRes.ok || json?.error) {
               wabaError = json?.error?.message || 'Detail WABA tidak bisa dibaca dari Meta';
             } else {
-              const extra = await MetaApiService.fetchOptionalFields(
-                targetWabaId,
-                'business_verification_status,primary_funding_id',
-                targetToken
-              );
-              wabaData = { ...json, ...(extra || {}), _fundingKnown: Boolean(extra && 'primary_funding_id' in extra) };
+              // One request per field: when Meta refuses one, the other still shows,
+              // and the admin sees Meta's own reason instead of a guess.
+              const [verification, funding] = await Promise.all([
+                MetaApiService.fetchFieldsResult(targetWabaId, 'business_verification_status', targetToken),
+                MetaApiService.fetchFieldsResult(targetWabaId, 'primary_funding_id', targetToken),
+              ]);
+              wabaData = {
+                ...json,
+                business_verification_status: verification.data?.business_verification_status ?? null,
+                primary_funding_id: funding.data?.primary_funding_id ?? null,
+                // Read succeeded: a missing primary_funding_id then means no payment method
+                _fundingKnown: Boolean(funding.data),
+                _fieldErrors: {
+                  business_verification_status: verification.error,
+                  primary_funding_id: funding.error,
+                },
+              };
             }
           } catch (err: any) {
             wabaError = err?.message || 'Detail WABA tidak bisa dibaca dari Meta';
