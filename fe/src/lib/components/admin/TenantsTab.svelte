@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageHeader from "$lib/components/ui/PageHeader.svelte";
   import StatCard from "$lib/components/ui/StatCard.svelte";
   import { apiRequest } from "$lib/api/client";
   import { authStore } from "$lib/stores/auth.svelte";
@@ -791,51 +792,33 @@
 
 </script>
 
-  <!-- Top Action Banner -->
-  <div
-    class="flex flex-col justify-between gap-4 sm:flex-row sm:items-start"
+  <PageHeader
+    title="Organisasi Klien"
+    description="Aktivasi sewa, integrasi Meta WhatsApp API, akun admin, dan reset password tenant."
+    icon={Building2}
   >
-    <div class="space-y-1">
-      <h2
-        class="flex items-center gap-2 text-xl font-bold tracking-tight text-slate-900 sm:text-2xl dark:text-white"
-      >
-        <span>Manajemen Organisasi Klien</span>
-        <span
-          class="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">{filteredOrganizations.length} Terdaftar</span>
-      </h2>
-      <p class="text-xs text-slate-500 dark:text-slate-400">
-        Kelola aktivasi sewa, integrasi Meta WhatsApp API, akun admin
-        login, dan reset password user.
-      </p>
-    </div>
-
-    <div class="flex items-center gap-2.5">
-      <button
-        onclick={portal.loadData}
-        disabled={portal.isLoading}
-        class="ui-btn-secondary"
-      >
+    {#snippet meta()}
+      <span class="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">{filteredOrganizations.length} organisasi</span>
+    {/snippet}
+    {#snippet actions()}
+      <button onclick={portal.loadData} disabled={portal.isLoading} class="ui-btn-secondary">
         <RefreshCw class="w-4 h-4 {portal.isLoading ? 'animate-spin' : ''}" />
         <span>Refresh</span>
       </button>
-
       {#if portal.isFullAdmin}
-      <button
-        onclick={openCreate}
-        class="py-2 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-sm font-semibold flex items-center gap-2 shadow-sm transition cursor-pointer"
-      >
-        <Plus class="w-4 h-4 stroke-[3]" />
-        <span>Daftarkan Organisasi Baru</span>
-      </button>
+        <button onclick={openCreate} class="ui-btn-primary">
+          <Plus class="w-4 h-4" />
+          <span>Organisasi Baru</span>
+        </button>
       {/if}
-    </div>
-  </div>
+    {/snippet}
+  </PageHeader>
 
   <!-- Platform Overview KPI Cards -->
   {#if portal.overview}
     <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
       <StatCard label="Total klien" icon={Building2} tone="violet" hint="{portal.overview.trialOrganizations} trial · {portal.overview.suspendedOrganizations} suspend · {portal.overview.expiredOrganizations} kedaluwarsa">
-        {portal.overview.totalOrganizations}<span class="ml-1.5 text-sm font-medium text-emerald-600 dark:text-emerald-400">{portal.overview.activeOrganizations} aktif</span>
+        {portal.overview.totalOrganizations}<span class="ml-1.5 text-sm font-medium {portal.overview.activeOrganizations > 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400'}">{portal.overview.activeOrganizations} aktif</span>
       </StatCard>
       <StatCard label="Kursi agen CS" icon={Users} tone="emerald" hint="Agen di seluruh tenant">
         {portal.overview.totalAgents}<span class="ml-1.5 text-sm font-medium text-slate-400">dari {portal.overview.totalUsers} akun</span>
@@ -879,7 +862,7 @@
         <option value="ACTIVE">Aktif (Active)</option>
         <option value="TRIAL">Masa Uji Coba (Trial)</option>
         <option value="SUSPENDED">Ditangguhkan (Suspended)</option>
-        <option value="EXPIRED">Sewa Kadaluarsa (Expired)</option>
+        <option value="EXPIRED">Sewa Kedaluwarsa (Expired)</option>
       </select>
 
       <select
@@ -1090,7 +1073,7 @@
                 <td class="py-3.5 px-4">
                   <div class="space-y-1.5">
                     <span
-                      class="px-2 py-0.5 rounded-md text-[11px] font-bold uppercase tracking-wider border {portal.getPlanBadgeClass(
+                      class="inline-block px-2 py-0.5 rounded-md text-[11px] font-bold uppercase tracking-wider border {portal.getPlanBadgeClass(
                         org.plan,
                       )}"
                     >
@@ -1119,7 +1102,7 @@
                   <div class="space-y-1">
                     {#if org.expiresAt}
                       <div
-                        class="font-mono text-xs font-semibold text-slate-800 dark:text-slate-200"
+                        class="text-xs font-semibold text-slate-800 dark:text-slate-200 whitespace-nowrap"
                       >
                         {new Date(org.expiresAt).toLocaleDateString(
                           "id-ID",
@@ -1128,10 +1111,10 @@
                       </div>
                       <div>
                         {#if org.isExpired || (org.daysRemaining !== null && org.daysRemaining < 0)}
-                          <span
-                            class="px-1.5 py-0.5 rounded text-[11px] font-bold bg-rose-500/10 text-rose-600 dark:text-rose-400 border border-rose-500/20"
-                          >
-                            Kadaluarsa
+                          <span class="text-[11px] font-medium text-rose-600 dark:text-rose-400 whitespace-nowrap">
+                            {org.daysRemaining !== null && org.daysRemaining < 0
+                              ? `Lewat ${Math.abs(org.daysRemaining)} hari`
+                              : "Sudah lewat"}
                           </span>
                         {:else if org.daysRemaining !== null && org.daysRemaining <= 7}
                           <span
@@ -1140,9 +1123,7 @@
                             Sisa {org.daysRemaining} Hari
                           </span>
                         {:else if org.daysRemaining !== null}
-                          <span
-                            class="text-[11px] text-slate-400 font-mono"
-                          >
+                          <span class="text-[11px] text-slate-400 whitespace-nowrap">
                             Sisa {org.daysRemaining} hari
                           </span>
                         {/if}
@@ -1168,7 +1149,7 @@
 
                 <!-- Actions -->
                 <td class="py-3.5 px-4 text-right">
-                  <div class="ml-auto flex max-w-[7.75rem] flex-wrap items-center justify-end gap-1.5">
+                  <div class="ml-auto grid w-max grid-cols-4 gap-1.5">
                     <!-- Impersonate Button -->
                     {#if portal.canSupport}
                     <button
@@ -2170,7 +2151,7 @@
               <label
                 for="edit_expires"
                 class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1"
-                >Tanggal Kadaluarsa Sewa</label
+                >Tanggal Kedaluwarsa Sewa</label
               >
               <input
                 id="edit_expires"
@@ -2785,7 +2766,7 @@
             >
               <div>Permanen</div>
               <div class="text-[11px] text-slate-400 font-normal">
-                Tanpa Kadaluarsa
+                Tanpa Kedaluwarsa
               </div>
             </button>
           </div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageHeader from "$lib/components/ui/PageHeader.svelte";
   import StatCard from "$lib/components/ui/StatCard.svelte";
   import { apiRequest } from "$lib/api/client";
 
@@ -103,39 +104,21 @@
   // ─── CHANGE PLAN STATE & HANDLERS ─────────────────────────
 </script>
 
-  <!-- Top Action Banner -->
-  <div
-    class="flex flex-col justify-between gap-4 sm:flex-row sm:items-start"
+  <PageHeader
+    title="Transaksi & Omzet"
+    description="Riwayat pesanan paket semua tenant, omzet, dan konfirmasi transfer manual."
+    icon={Receipt}
   >
-    <div class="space-y-1">
-      <div class="flex items-center gap-2 flex-wrap">
-        <h2
-          class="flex items-center gap-2 text-xl font-bold tracking-tight text-slate-900 sm:text-2xl dark:text-white"
-        >
-          <Receipt class="w-5 h-5 text-indigo-500" />
-          <span>Pusat Transaksi & Pembayaran Langganan SaaS</span>
-          <span class="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">{portal.transactionsList.length} Transaksi</span>
-        </h2>
-      </div>
-      <p class="text-xs text-slate-500 dark:text-slate-400">
-        Pencatatan riwayat pesanan paket seluruh penyewa (tenant),
-        monitoring omset, dan konfirmasi manual transfer bank.
-      </p>
-    </div>
-
-    <div class="flex items-center gap-2.5">
-      <button
-        onclick={portal.loadTransactions}
-        disabled={portal.transactionsLoading}
-        class="ui-btn-secondary"
-      >
-        <RefreshCw
-          class="w-4 h-4 {portal.transactionsLoading ? 'animate-spin' : ''}"
-        />
+    {#snippet meta()}
+      <span class="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">{portal.transactionsList.length} transaksi</span>
+    {/snippet}
+    {#snippet actions()}
+      <button onclick={portal.loadTransactions} disabled={portal.transactionsLoading} class="ui-btn-secondary">
+        <RefreshCw class="w-4 h-4 {portal.transactionsLoading ? 'animate-spin' : ''}" />
         <span>Refresh</span>
       </button>
-    </div>
-  </div>
+    {/snippet}
+  </PageHeader>
 
   <!-- Financial summary -->
   <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
@@ -184,7 +167,7 @@
         >
         <option value="PENDING">PENDING (Menunggu Pembayaran)</option>
         <option value="PAID">PAID (Lunas & Aktif)</option>
-        <option value="EXPIRED">EXPIRED (Kadaluarsa)</option>
+        <option value="EXPIRED">EXPIRED (Kedaluwarsa)</option>
         <option value="FAILED">FAILED (Gagal)</option>
         <option value="CANCELLED">CANCELLED (Dibatalkan)</option>
       </select>

@@ -16,6 +16,7 @@
     Lock,
   } from "lucide-svelte";
   import { portal } from "$lib/admin/portal.svelte";
+  import PageHeader from "$lib/components/ui/PageHeader.svelte";
 
   let showServerKey = $state(false);
   let isTesting = $state(false);
@@ -100,46 +101,46 @@
   }
 </script>
 
-<div class="space-y-6 max-w-4xl">
-  <div class="ui-card p-6 space-y-6">
-    <!-- Header -->
-    <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-5">
-      <div class="min-w-0">
-        <h2 class="flex items-center gap-2 text-xl font-bold tracking-tight text-slate-900 sm:text-2xl dark:text-white">
-          <Wallet class="w-5 h-5 text-indigo-500" />
-          <span>Payment Gateway Midtrans</span>
-        </h2>
-        <p class="text-xs text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-          Pembayaran langganan otomatis lewat Midtrans Snap: QRIS, Virtual Account, kartu kredit, dan e-wallet.
-        </p>
-        <p
-          class="mt-2 inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold
-            {status.tone === 'good'
-              ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300'
-              : status.tone === 'warn'
-                ? 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300'
-                : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}"
-        >
-          <span class="w-1.5 h-1.5 rounded-full {status.tone === 'good' ? 'bg-emerald-500' : status.tone === 'warn' ? 'bg-amber-500' : 'bg-slate-400'}"></span>
-          {status.text}
-        </p>
-      </div>
-
-      <!-- Enable switch -->
-      <label
-        class="flex items-center gap-2.5 shrink-0 bg-slate-100 dark:bg-slate-800 py-2 px-3 rounded-xl border border-slate-200 dark:border-slate-700 {canEdit ? 'cursor-pointer' : 'opacity-70'}"
+<div class="space-y-6">
+  <PageHeader
+    title="Gateway Midtrans"
+    description="Pembayaran langganan otomatis lewat Midtrans Snap: QRIS, Virtual Account, kartu kredit, dan e-wallet."
+    icon={Wallet}
+  >
+    {#snippet meta()}
+      <span
+        class="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold
+          {status.tone === 'good'
+            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300'
+            : status.tone === 'warn'
+              ? 'bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300'
+              : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'}"
       >
-        <input
-          type="checkbox"
-          role="switch"
-          bind:checked={portal.midtrans.isEnabled}
-          disabled={!canEdit}
-          class="w-4 h-4 text-emerald-600 rounded focus:ring-emerald-500"
-        />
-        <span class="text-xs font-bold text-slate-800 dark:text-slate-200">
-          {m.isEnabled ? "Channel aktif" : "Channel nonaktif"}
-        </span>
-      </label>
+        <span class="w-1.5 h-1.5 rounded-full {status.tone === 'good' ? 'bg-emerald-500' : status.tone === 'warn' ? 'bg-amber-500' : 'bg-slate-400'}"></span>
+        {status.text}
+      </span>
+    {/snippet}
+  </PageHeader>
+
+  <div class="ui-card p-6 space-y-6 max-w-4xl">
+    <!-- Channel switch -->
+    <div class="flex items-center justify-between gap-4 border-b border-slate-100 dark:border-slate-800 pb-5">
+      <div>
+        <p class="text-sm font-semibold text-slate-900 dark:text-white">Terima pembayaran lewat Midtrans</p>
+        <p class="text-xs text-slate-500 dark:text-slate-400">Jika dimatikan, tenant membayar dengan transfer manual yang dikonfirmasi tim Finance.</p>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={m.isEnabled}
+        aria-label="Aktifkan channel Midtrans"
+        disabled={!canEdit}
+        onclick={() => (portal.midtrans.isEnabled = !portal.midtrans.isEnabled)}
+        class="relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-emerald-500 focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60
+          {m.isEnabled ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'}"
+      >
+        <span class="inline-block h-5 w-5 transform rounded-full bg-white shadow transition-transform {m.isEnabled ? 'translate-x-5' : 'translate-x-0.5'}"></span>
+      </button>
     </div>
 
     {#if !canEdit}

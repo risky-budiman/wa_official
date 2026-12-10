@@ -33,6 +33,7 @@
   </div>
 
   {#if actions}
-    <div class="flex shrink-0 flex-wrap items-center gap-2">{@render actions()}</div>
+    <!-- whitespace-nowrap: button labels never break onto two lines; the row wraps instead -->
+    <div class="flex shrink-0 flex-wrap items-center gap-2 whitespace-nowrap">{@render actions()}</div>
   {/if}
 </div>

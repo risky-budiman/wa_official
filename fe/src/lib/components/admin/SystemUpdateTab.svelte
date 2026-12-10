@@ -1,4 +1,12 @@
 <script lang="ts">
+  import PageHeader from "$lib/components/ui/PageHeader.svelte";
+
+  /** git's "Thu Dec 10 23:08:31 2026 +0700" → "10 Des 2026, 23.08" */
+  function formatCommitDate(raw?: string): string {
+    if (!raw) return "";
+    const d = new Date(raw.replace(/^\w{3} (\w{3}) (\d+) ([\d:]+) (\d{4}) ([+-]\d{4})$/, "$1 $2 $4 $3 GMT$5"));
+    return isNaN(d.getTime()) ? raw : d.toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" });
+  }
   import { apiRequest } from "$lib/api/client";
   import { authStore } from "$lib/stores/auth.svelte";
 
@@ -243,87 +251,37 @@
         </div>
       </div>
     {:else}
-      <!-- Top Action Banner -->
-      <div
-        class="flex flex-col justify-between gap-4 sm:flex-row sm:items-start"
+      <PageHeader
+        title="Update Sistem"
+        description="Tarik pembaruan dari GitHub dan sinkronkan skema database server tanpa login SSH. Hanya Super Admin utama."
+        icon={GitBranch}
       >
-        <div class="space-y-1">
-          <div class="flex items-center gap-2.5 flex-wrap">
-            <div
-              class="p-2 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400"
-            >
-              <GitBranch class="w-5 h-5" />
-            </div>
-            <h2
-              class="text-base font-bold text-slate-900 dark:text-white"
-            >
-              Pusat Pembaruan Sistem (GitHub Sync)
-            </h2>
-            <span
-              class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-500/25 uppercase tracking-wider"
-            >
-              Role SUPER_ADMIN
-            </span>
-          </div>
-          <p class="text-xs text-slate-500 dark:text-slate-400">
-            Periksa komit terbaru dari repositori GitHub resmi, unduh
-            patch/fitur terbaru, dan sinkronkan codebase server secara
-            aman tanpa perlu login terminal SSH manual.
-          </p>
-        </div>
-
-        <div class="flex items-center gap-2.5 flex-wrap">
-          <button
-            type="button"
-            onclick={handleGitCheckUpdate}
-            disabled={gitChecking || gitPulling}
-            class="py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-2 border border-slate-200 dark:border-slate-700 transition cursor-pointer disabled:opacity-50"
-          >
-            <RefreshCw
-              class="w-4 h-4 {gitChecking ? 'animate-spin' : ''}"
-            />
-            <span
-              >{gitChecking
-                ? "Memeriksa GitHub..."
-                : "Cek Pembaruan di GitHub"}</span
-            >
+        {#snippet actions()}
+          <button type="button" onclick={handleGitCheckUpdate} disabled={gitChecking || gitPulling} class="ui-btn-secondary">
+            <RefreshCw class="w-4 h-4 {gitChecking ? 'animate-spin' : ''}" />
+            <span>{gitChecking ? "Memeriksa…" : "Cek Pembaruan"}</span>
           </button>
-
-          <!-- Button Sinkronkan Skema Database -->
           <button
             type="button"
             onclick={handleDbSync}
             disabled={isDbSyncing || gitPulling}
-            class="py-2.5 px-4 rounded-xl bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-950/60 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 text-xs font-bold flex items-center gap-2 border border-emerald-200 dark:border-emerald-800 transition cursor-pointer disabled:opacity-50"
-            title="Sinkronkan struktur tabel, relasi, dan kolom baru secara aman tanpa menghapus data"
+            class="ui-btn-secondary"
+            title="Tambah tabel/kolom baru secara aman, tanpa menghapus data"
           >
-            <Database
-              class="w-4 h-4 {isDbSyncing ? 'animate-spin' : ''}"
-            />
-            <span
-              >{isDbSyncing
-                ? "Menyinkronkan DB..."
-                : "Sinkronkan Skema Database"}</span
-            >
+            <Database class="w-4 h-4 {isDbSyncing ? 'animate-spin' : ''}" />
+            <span>{isDbSyncing ? "Menyinkronkan…" : "Sinkronkan Database"}</span>
           </button>
-
           <button
             type="button"
             onclick={() => (showConfirmGitPullModal = true)}
             disabled={gitPulling || gitChecking}
-            class="py-2 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold flex items-center gap-2 shadow-sm transition cursor-pointer disabled:opacity-50"
+            class="ui-btn-primary"
           >
-            <ArrowUpCircle
-              class="w-4 h-4 {gitPulling ? 'animate-bounce' : ''}"
-            />
-            <span
-              >{gitPulling
-                ? "Menerapkan Update..."
-                : "Terapkan Update Sekarang"}</span
-            >
+            <ArrowUpCircle class="w-4 h-4 {gitPulling ? 'animate-bounce' : ''}" />
+            <span>{gitPulling ? "Menerapkan…" : "Terapkan Update"}</span>
           </button>
-        </div>
-      </div>
+        {/snippet}
+      </PageHeader>
 
       <!-- Repository & Branch KPI Info Cards -->
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -338,15 +296,16 @@
             <GitBranch class="w-4 h-4 text-indigo-500" />
           </div>
           <div
-            class="text-base font-bold text-slate-900 dark:text-white font-mono flex items-center gap-1.5"
+            class="text-sm font-bold text-slate-900 dark:text-white font-mono flex items-center gap-1.5 min-w-0"
+            title={gitStatus?.currentBranch}
           >
-            <span>{gitStatus?.currentBranch || "main"}</span>
+            <span class="truncate">{gitStatus?.currentBranch || "—"}</span>
             <span
-              class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"
+              class="w-2 h-2 shrink-0 rounded-full bg-emerald-500 animate-pulse"
             ></span>
           </div>
           <div class="text-[11px] text-slate-400 truncate font-mono">
-            origin/{gitStatus?.currentBranch || "main"}
+            {gitStatus?.currentBranch ? `origin/${gitStatus.currentBranch}` : "—"}
           </div>
         </div>
 
@@ -363,10 +322,10 @@
           <div
             class="text-base font-bold text-slate-900 dark:text-white font-mono"
           >
-            #{gitStatus?.shortHash || "Loading..."}
+            {gitStatus?.shortHash ? `#${gitStatus.shortHash}` : "—"}
           </div>
           <div class="text-[11px] text-slate-400 truncate">
-            Oleh: {gitStatus?.author || "Author"}
+            {gitStatus?.author ? `Oleh ${gitStatus.author}` : ""}
           </div>
         </div>
 
@@ -390,17 +349,16 @@
                 <span class="text-emerald-500">Up to Date</span>
               {/if}
             {:else}
-              <span
-                class="text-slate-700 dark:text-slate-300 text-sm font-semibold"
-                >Siap Diperiksa</span
-              >
+              <span class="text-slate-700 dark:text-slate-300 text-sm font-semibold">Belum dicek</span>
             {/if}
           </div>
           <div class="text-[11px] text-slate-400">
-            {#if gitUpdateResult?.behindCount}
+            {#if !gitUpdateResult}
+              Klik "Cek Pembaruan" untuk membandingkan dengan GitHub
+            {:else if gitUpdateResult.behindCount}
               Pembaruan siap ditarik dari GitHub
             {:else}
-              Codebase sinkron dengan GitHub
+              Server sama dengan versi terbaru di GitHub
             {/if}
           </div>
         </div>
@@ -424,10 +382,10 @@
                   .split("/")
                   .slice(-1)[0]
                   .replace(".git", "")
-              : "wa_official"}
+              : "—"}
           </div>
           <div class="text-[11px] text-slate-400 truncate">
-            {gitStatus?.remoteUrl || "https://github.com/..."}
+            {gitStatus?.remoteUrl || ""}
           </div>
         </div>
       </div>
@@ -442,10 +400,10 @@
               class="font-bold text-slate-700 dark:text-slate-300 flex items-center gap-2"
             >
               <FolderGit2 class="w-4 h-4 text-indigo-500" />
-              <span>Catatan Commit Terakhir yang Berjalan di Server</span>
+              <span>Commit yang sedang berjalan di server</span>
             </span>
-            <span class="text-[11px] text-slate-400 font-mono">
-              {gitStatus.commitDate}
+            <span class="text-[11px] text-slate-400">
+              {formatCommitDate(gitStatus.commitDate)}
             </span>
           </div>
           <div

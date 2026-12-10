@@ -1,4 +1,5 @@
 <script lang="ts">
+  import PageHeader from "$lib/components/ui/PageHeader.svelte";
   import { apiRequest } from "$lib/api/client";
 
   import {
@@ -220,44 +221,24 @@
 </script>
 
   <div class="space-y-6">
-    <div
-      class="flex flex-col justify-between gap-4 sm:flex-row sm:items-start"
+    <PageHeader
+      title="Paket & Promo"
+      description="Harga langganan, paket promo gratis, kuota agen CS, limit broadcast, dan fitur tiap paket."
+      icon={Package}
     >
-      <div>
-        <h2
-          class="flex items-center gap-2 text-xl font-bold tracking-tight text-slate-900 sm:text-2xl dark:text-white"
-        >
-          <Package class="w-5 h-5 text-indigo-500" />
-          <span>Katalog Paket Sewa & Paket Promosi SaaS</span>
-        </h2>
-        <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
-          Atur harga langganan bulanan, paket promosi gratis (Rp 0), kuota
-          agen CS, limit broadcast, dan benefit klien.
-        </p>
-      </div>
-
-      <div class="flex items-center gap-2.5">
+      {#snippet actions()}
         {#if portal.canFinance}
-        <button
-          onclick={() => openCreatePlan(true)}
-          class="py-2 px-3.5 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 text-sm font-semibold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
-        >
-          <Gift class="w-4 h-4" />
-          <span>Buat Paket Promo (Gratis)</span>
-        </button>
+          <button onclick={() => openCreatePlan(true)} class="ui-btn-secondary">
+            <Gift class="w-4 h-4 text-amber-500" />
+            <span>Paket Promo</span>
+          </button>
+          <button onclick={() => openCreatePlan(false)} class="ui-btn-primary">
+            <Plus class="w-4 h-4" />
+            <span>Paket Baru</span>
+          </button>
         {/if}
-
-        {#if portal.canFinance}
-        <button
-          onclick={() => openCreatePlan(false)}
-          class="py-2 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold flex items-center gap-2 shadow-sm transition cursor-pointer"
-        >
-          <Plus class="w-4 h-4 stroke-[3]" />
-          <span>Buat Paket Sewa Baru</span>
-        </button>
-        {/if}
-      </div>
-    </div>
+      {/snippet}
+    </PageHeader>
 
     <!-- Plans Grid Cards -->
     <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
@@ -269,7 +250,7 @@
         >
           {#if plan.isPopular}
             <span
-              class="absolute -top-3 left-1/2 -translate-x-1/2 px-3 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-indigo-600 text-white shadow-md"
+              class="absolute -top-3 left-1/2 -translate-x-1/2 whitespace-nowrap px-3 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-indigo-600 text-white shadow-md"
             >
               Paling Populer
             </span>
@@ -277,7 +258,7 @@
 
           {#if plan.price === 0}
             <span
-              class="absolute -top-3 right-4 px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-amber-500 text-slate-950 shadow-md flex items-center gap-1"
+              class="absolute -top-3 right-4 whitespace-nowrap px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wider bg-amber-500 text-slate-950 shadow-md flex items-center gap-1"
             >
               <Gift class="w-3 h-3" />
               Promo / Gratis
@@ -329,7 +310,7 @@
               {plan.name}
             </h3>
             <p
-              class="text-xs text-slate-500 dark:text-slate-400 min-h-[36px] line-clamp-2"
+              class="text-xs leading-4 text-slate-500 dark:text-slate-400 h-8 line-clamp-2" title={plan.description}
             >
               {plan.description || "Tidak ada deskripsi"}
             </p>
@@ -526,7 +507,7 @@
                       <span>Gratis Selamanya</span>
                     </div>
                     <div class="text-[11px] opacity-75 mt-0.5 leading-snug">
-                      Tanpa kadaluarsa / no expiry (Tidak perlu perpanjangan)
+                      Tanpa kedaluwarsa / no expiry (Tidak perlu perpanjangan)
                     </div>
                   </div>
                 </label>

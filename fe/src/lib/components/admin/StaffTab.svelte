@@ -1,4 +1,6 @@
 <script lang="ts">
+  import StatCard from "$lib/components/ui/StatCard.svelte";
+  import PageHeader from "$lib/components/ui/PageHeader.svelte";
   import { apiRequest } from "$lib/api/client";
   import { authStore } from "$lib/stores/auth.svelte";
 
@@ -284,144 +286,38 @@
   // ==========================================
 </script>
 
-  <!-- Top Action Banner -->
-  <div
-    class="flex flex-col justify-between gap-4 sm:flex-row sm:items-start"
+  <PageHeader
+    title="Tim & Staf Admin"
+    description="Staf pengelola platform (Super Admin, Finance, Support). Akun ini terpisah dari akun tenant dan tidak terikat ke organisasi klien mana pun."
+    icon={ShieldCheck}
   >
-    <div class="space-y-1">
-      <div class="flex items-center gap-2 flex-wrap">
-        <h2
-          class="flex items-center gap-2 text-xl font-bold tracking-tight text-slate-900 sm:text-2xl dark:text-white"
-        >
-          <span>Tim & Staf Administrator Platform</span>
-          <span
-            class="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">{portal.staffList.length} Akun</span>
-        </h2>
-        <span
-          class="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-500/15 text-indigo-600 dark:text-indigo-400 border border-indigo-500/25"
-        >
-          Berdiri Sendiri (organization_id = NULL)
-        </span>
-      </div>
-      <p class="text-xs text-slate-500 dark:text-slate-400">
-        Akun-akun di bawah ini adalah staf pengelola platform utama (Super
-        Admin, Finance, Support). Akun ini <strong
-          >benar-benar berdiri sendiri</strong
-        > dan tidak terikat pada organisasi klien mana pun.
-      </p>
-    </div>
-
-    <div class="flex items-center gap-2.5">
-      <button
-        onclick={loadStaff}
-        disabled={staffLoading}
-        class="ui-btn-secondary"
-      >
+    {#snippet meta()}
+      <span class="rounded-full bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">{portal.staffList.length} akun</span>
+    {/snippet}
+    {#snippet actions()}
+      <button onclick={loadStaff} disabled={staffLoading} class="ui-btn-secondary">
         <RefreshCw class="w-4 h-4 {staffLoading ? 'animate-spin' : ''}" />
         <span>Refresh</span>
       </button>
-
       {#if authStore.isSuperAdmin}
-        <button
-          onclick={openCreateStaff}
-          class="py-2 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-semibold flex items-center gap-2 shadow-sm transition cursor-pointer"
-        >
-          <Plus class="w-4 h-4 stroke-[3]" />
-          <span>Tambah Staf Baru</span>
+        <button onclick={openCreateStaff} class="ui-btn-primary">
+          <Plus class="w-4 h-4" />
+          <span>Tambah Staf</span>
         </button>
       {/if}
-    </div>
-  </div>
+    {/snippet}
+  </PageHeader>
 
-  <!-- Info Highlights Card -->
-  <div class="grid grid-cols-1 sm:grid-cols-4 gap-4">
-    <div
-      class="ui-card p-4 flex items-center gap-3.5"
-    >
-      <div
-        class="w-10 h-10 rounded-xl bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0"
-      >
-        <Users class="w-5 h-5" />
-      </div>
-      <div>
-        <div
-          class="text-[11px] font-semibold text-slate-500 dark:text-slate-400"
-        >
-          Total Staf Platform
-        </div>
-        <div
-          class="text-lg font-bold text-slate-900 dark:text-white font-mono"
-        >
-          {portal.staffList.length}
-        </div>
-      </div>
-    </div>
-
-    <div
-      class="ui-card p-4 flex items-center gap-3.5"
-    >
-      <div
-        class="w-10 h-10 rounded-xl bg-purple-500/10 text-purple-600 dark:text-purple-400 flex items-center justify-center shrink-0"
-      >
-        <Shield class="w-5 h-5" />
-      </div>
-      <div>
-        <div
-          class="text-[11px] font-semibold text-slate-500 dark:text-slate-400"
-        >
-          Master Super Admin
-        </div>
-        <div
-          class="text-lg font-bold text-slate-900 dark:text-white font-mono"
-        >
-          {portal.staffList.filter((s) => s.role === "SUPER_ADMIN").length}
-        </div>
-      </div>
-    </div>
-
-    <div
-      class="ui-card p-4 flex items-center gap-3.5"
-    >
-      <div
-        class="w-10 h-10 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0"
-      >
-        <Wallet class="w-5 h-5" />
-      </div>
-      <div>
-        <div
-          class="text-[11px] font-semibold text-slate-500 dark:text-slate-400"
-        >
-          Finance Staff
-        </div>
-        <div
-          class="text-lg font-bold text-slate-900 dark:text-white font-mono"
-        >
-          {portal.staffList.filter((s) => s.role === "ADMIN_FINANCE").length}
-        </div>
-      </div>
-    </div>
-
-    <div
-      class="ui-card p-4 flex items-center gap-3.5"
-    >
-      <div
-        class="w-10 h-10 rounded-xl bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 flex items-center justify-center shrink-0"
-      >
-        <Network class="w-5 h-5" />
-      </div>
-      <div>
-        <div
-          class="text-[11px] font-semibold text-slate-500 dark:text-slate-400"
-        >
-          Support / Teknis
-        </div>
-        <div
-          class="text-lg font-bold text-slate-900 dark:text-white font-mono"
-        >
-          {portal.staffList.filter((s) => s.role === "ADMIN_SUPPORT").length}
-        </div>
-      </div>
-    </div>
+  <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
+    <StatCard label="Total staf" icon={Users} tone="violet" value={portal.staffList.length} />
+    <StatCard
+      label="Super Admin"
+      icon={Shield}
+      tone="violet"
+      value={portal.staffList.filter((s) => s.role === "SUPER_ADMIN" || s.role === "CO_SUPER_ADMIN").length}
+    />
+    <StatCard label="Finance" icon={Wallet} tone="emerald" value={portal.staffList.filter((s) => s.role === "ADMIN_FINANCE").length} />
+    <StatCard label="Support / teknis" icon={Network} tone="blue" value={portal.staffList.filter((s) => s.role === "ADMIN_SUPPORT").length} />
   </div>
 
   <!-- Filter & Search Bar -->
@@ -500,7 +396,6 @@
               <th class="px-5 py-3.5">Nama & Email</th>
               <th class="px-4 py-3.5">Peran / Jabatan</th>
               <th class="px-4 py-3.5">Status Akun</th>
-              <th class="px-4 py-3.5">Tipe Akun</th>
               <th class="px-4 py-3.5">Tanggal Dibuat</th>
               <th class="px-5 py-3.5 text-right">Aksi</th>
             </tr>
@@ -568,15 +463,6 @@
                           : 'bg-slate-400'}"
                     ></span>
                     <span>{staff.status}</span>
-                  </span>
-                </td>
-
-                <td class="px-4 py-3.5">
-                  <span
-                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700"
-                  >
-                    <ShieldCheck class="w-3 h-3 text-indigo-500" />
-                    <span>Platform Independen</span>
                   </span>
                 </td>
 
