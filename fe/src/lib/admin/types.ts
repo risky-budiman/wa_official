@@ -104,7 +104,12 @@ export interface SaaSPlan {
 export interface MidtransSetting {
   isEnabled: boolean;
   environment: "sandbox" | "production";
+  /** Only what the admin types; the server never sends the stored key back. Empty = keep it. */
   serverKey: string;
+  /** A Server Key is stored on the server. */
+  serverKeySet?: boolean;
+  /** Last 4 characters of the stored key, e.g. "…1a2b". */
+  serverKeyHint?: string;
   clientKey: string;
   merchantId?: string;
 }

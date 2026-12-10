@@ -26,6 +26,8 @@ class PortalStore {
     isEnabled: false,
     environment: 'sandbox',
     serverKey: '',
+    serverKeySet: false,
+    serverKeyHint: '',
     clientKey: '',
     merchantId: '',
   });

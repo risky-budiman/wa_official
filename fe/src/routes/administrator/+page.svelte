@@ -312,18 +312,6 @@
             </button>
           </form>
 
-          {#if import.meta.env.DEV}
-          <div
-            class="pt-3 border-t border-slate-100 dark:border-slate-800/80 text-center"
-          >
-            <p class="text-[11px] text-slate-400">
-              Kredensial Default: <span class="font-mono text-indigo-500"
-                >admin@perusahaan.com</span
-              >
-              / <span class="font-mono text-indigo-500">admin12345</span>
-            </p>
-          </div>
-          {/if}
         </div>
       </div>
     </div>

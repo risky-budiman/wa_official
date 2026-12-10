@@ -13,6 +13,7 @@ import { normalizeAssignmentRules } from '../../services/assignment-rules';
 import { authPlugin } from '../../middleware/auth';
 import { hashApiKey } from '../../middleware/api-key-auth';
 import { MetaApiService, isNumberVerified } from '../../services/meta-api.service';
+import { publicPaymentGateway } from '../../services/payment-gateway';
 import { AiAgentService, assertSafeLlmBaseUrl } from '../../services/ai-agent.service';
 import { buildAiSystemPrompt, humanQuietHours } from '../../services/chatbot.service';
 import { decideBotReply, normalizeBotSettings, fillTemplate } from '../../services/bot-engine';
@@ -1699,7 +1700,9 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
         },
       },
       availablePlans: ((plansSetting?.value as any[]) || []).filter((p: any) => p.isActive !== false && p.isPublic !== false),
-      paymentGateway: midtransSetting?.value || { isEnabled: false },
+      // Only what Snap checkout in the browser needs. Never the Server Key: with it anyone could
+      // sign a fake Midtrans webhook and activate a paid plan for free.
+      paymentGateway: publicPaymentGateway(midtransSetting?.value),
     };
   })
 

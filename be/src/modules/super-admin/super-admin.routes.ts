@@ -41,6 +41,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { getActivePhone, activatePhoneNumber, notArchived, PhoneNumberInUseError } from '../../services/phone-number.service';
 import { MetaApiService } from '../../services/meta-api.service';
+import { adminPaymentGateway, mergePaymentGatewayUpdate, normalizePaymentGateway, testMidtransServerKey } from '../../services/payment-gateway';
 
 const execAsync = promisify(exec);
 
@@ -116,6 +117,7 @@ function isPlatformActionAllowed(role: string, method: string, pathname: string)
     /\/super-admin\/organizations\/[^/]+\/change-plan$/,
     /\/super-admin\/settings\/plans$/,
     /\/super-admin\/settings\/payment$/,
+    /\/super-admin\/settings\/payment\/test$/,
     /\/super-admin\/transactions\/[^/]+\/(confirm-manual|cancel)$/,
   ];
   const supportRules = [
@@ -479,10 +481,20 @@ export const superAdminRoutes = new Elysia({ prefix: '/super-admin' })
       .from(phoneNumbers)
       .where(and(eq(phoneNumbers.organizationId, org.id), notArchived()));
 
+    // Tenant secrets stay on the server: the Meta token and the tenant's own AI API key are
+    // shown only as "set" + a short hint (same as the tenant list does).
+    const { accessToken, aiAgentConfig, ...safeOrg } = org;
+    const token = accessToken?.trim() || '';
+    const aiKey = (aiAgentConfig as any)?.apiKey?.trim?.() || '';
     return {
       success: true,
       data: {
-        ...org,
+        ...safeOrg,
+        hasAccessToken: token.length > 10,
+        maskedToken: token.length > 10 ? `${token.slice(0, 7)}...${token.slice(-4)}` : null,
+        aiAgentConfig: aiAgentConfig
+          ? { ...aiAgentConfig, apiKey: undefined, hasApiKey: Boolean(aiKey), apiKeyHint: aiKey ? `…${aiKey.slice(-4)}` : '' }
+          : aiAgentConfig,
         users: orgUsers,
         phoneNumbers: phones,
       },
@@ -800,13 +812,8 @@ export const superAdminRoutes = new Elysia({ prefix: '/super-admin' })
         success: true,
         data: {
           plans: plansSetting?.value || [],
-          paymentGateway: paymentSetting?.value || {
-            isEnabled: false,
-            environment: 'sandbox',
-            serverKey: '',
-            clientKey: '',
-            merchantId: '',
-          },
+          // Server Key never leaves the server; the screen gets "set" + last 4 characters
+          paymentGateway: adminPaymentGateway(paymentSetting?.value),
         },
       };
     } catch (e: any) {
@@ -850,26 +857,35 @@ export const superAdminRoutes = new Elysia({ prefix: '/super-admin' })
   )
 
   // ─── PUT /super-admin/settings/payment ────────
+  // An empty serverKey keeps the stored one (the screen never receives it back).
   .put(
     '/settings/payment',
     async ({ body, set }) => {
       try {
+        const [current] = await db
+          .select()
+          .from(platformSettings)
+          .where(eq(platformSettings.key, 'midtrans_payment'))
+          .limit(1);
+        const { value, error } = mergePaymentGatewayUpdate(current?.value, body);
+        if (error) {
+          set.status = 400;
+          return { success: false, error };
+        }
+
         await db
           .insert(platformSettings)
           .values({
             key: 'midtrans_payment',
-            value: body,
+            value,
             description: 'Konfigurasi Channel Pembayaran Midtrans',
           })
-          .onDuplicateKeyUpdate({
-            set: {
-              value: body,
-            },
-          });
+          .onDuplicateKeyUpdate({ set: { value } });
 
         return {
           success: true,
           message: 'Pengaturan channel pembayaran Midtrans berhasil disimpan!',
+          data: adminPaymentGateway(value),
         };
       } catch (e: any) {
         set.status = 400;
@@ -880,9 +896,32 @@ export const superAdminRoutes = new Elysia({ prefix: '/super-admin' })
       body: t.Object({
         isEnabled: t.Boolean(),
         environment: t.Union([t.Literal('sandbox'), t.Literal('production')]),
-        serverKey: t.String(),
+        serverKey: t.Optional(t.String()),
         clientKey: t.String(),
         merchantId: t.Optional(t.String()),
+      }),
+    }
+  )
+
+  // ─── POST /super-admin/settings/payment/test ────────
+  // Checks a Server Key with Midtrans: the one typed in the form, else the stored one.
+  .post(
+    '/settings/payment/test',
+    async ({ body }) => {
+      const [current] = await db
+        .select()
+        .from(platformSettings)
+        .where(eq(platformSettings.key, 'midtrans_payment'))
+        .limit(1);
+      const stored = normalizePaymentGateway(current?.value);
+      const key = body.serverKey?.trim() || stored.serverKey;
+      const result = await testMidtransServerKey(key, body.environment);
+      return { success: result.ok, message: result.message, error: result.ok ? undefined : result.message };
+    },
+    {
+      body: t.Object({
+        environment: t.Union([t.Literal('sandbox'), t.Literal('production')]),
+        serverKey: t.Optional(t.String()),
       }),
     }
   )
