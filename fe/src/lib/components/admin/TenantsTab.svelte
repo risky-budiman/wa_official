@@ -282,7 +282,14 @@
       {
         label: "Metode Pembayaran Meta",
         value: !w._fundingKnown
-          ? refused(errs.primary_funding_id)
+          ? /Business Solution Provider|Solution Partner/i.test(errs.primary_funding_id || "")
+            ? {
+                // Meta only shows this to its Solution Partners (BSP); not an error on our side
+                text: "Hanya terbaca oleh Solution Partner Meta",
+                hint: "Cek manual di WhatsApp Manager → Pembayaran. Pengiriman pesan tidak terpengaruh.",
+                tone: "muted",
+              }
+            : refused(errs.primary_funding_id)
           : w.primary_funding_id
             ? { text: "Terhubung", tone: "good" }
             : { text: "Belum terhubung", hint: "Tambahkan metode pembayaran di Meta Business Suite agar template berbayar bisa dikirim.", tone: "warn" },
