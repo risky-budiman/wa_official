@@ -238,6 +238,26 @@ export async function autoMigrateSchema(): Promise<void> {
       console.warn('⚠️ Broadcast template-link migration notice:', err?.message || err);
     }
 
+    // 7. Device tokens for mobile push notifications (FCM)
+    try {
+      await db.execute(sql`
+        CREATE TABLE IF NOT EXISTS push_tokens (
+          id VARCHAR(36) NOT NULL PRIMARY KEY,
+          user_id VARCHAR(36) NOT NULL,
+          organization_id VARCHAR(36) NOT NULL,
+          token VARCHAR(512) NOT NULL,
+          platform VARCHAR(16) NOT NULL DEFAULT 'android',
+          created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+          updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+          UNIQUE KEY uq_push_token (token),
+          KEY idx_push_user (user_id),
+          CONSTRAINT fk_push_user FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        )
+      `);
+    } catch (err: any) {
+      console.warn('⚠️ push_tokens migration notice:', err?.message || err);
+    }
+
     console.log('✅ Database schema auto-migration check complete!');
   } catch (err: any) {
     console.warn('⚠️ Auto-migration check notice:', err?.message || err);

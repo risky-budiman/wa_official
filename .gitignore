@@ -35,3 +35,6 @@ src/db/migrations/*.sql
 # Local binaries & runtime uploads (never commit)
 *.exe
 be/uploads/
+
+# Firebase service account (push notifications) — secret
+be/firebase-service-account.json

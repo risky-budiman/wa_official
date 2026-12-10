@@ -2,6 +2,7 @@
 // Webhook Event Processor (BullMQ Worker)
 // ===========================================
 
+import { PushService } from '../../services/push.service';
 import type { Job } from 'bullmq';
 import { eq, and, or, sql, desc, ne, inArray, isNotNull } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
@@ -323,13 +324,15 @@ export class WebhookProcessor {
 
             let convId = activeConv?.id;
             let currentAssignedAgentId: string | null = null;
+            // Auto-reply on → the bot answers unowned chats first; agents get them on handoff
+            const botFirst = await ChatbotService.isBotActive(orgId).catch(() => false);
 
             if (!activeConv) {
               // 🆕 Start a NEW Conversation Session / Ticket
               convId = nanoid();
 
               // Auto-assign: Least-Workload Routing (Agent with minimum active chats)
-              const leastBusyAgentId = await WebhookProcessor.getLeastBusyAgent(orgId);
+              const leastBusyAgentId = botFirst ? null : await WebhookProcessor.getLeastBusyAgent(orgId);
               currentAssignedAgentId = leastBusyAgentId;
 
               try {
@@ -373,7 +376,8 @@ export class WebhookProcessor {
               const wasUnassigned = !targetAssignedUser;
 
               // If conversation was unassigned, route to least busy online agent or UNASSIGNED queue
-              if (!targetAssignedUser) {
+              // (unless the bot is answering it and the customer has not asked for a person)
+              if (!targetAssignedUser && !(botFirst && activeConv.status !== 'PENDING')) {
                 const onlineAgentId = await WebhookProcessor.getLeastBusyAgent(orgId);
                 targetAssignedUser = onlineAgentId; // null if all agents offline
                 // A customer who asked for a human (PENDING) keeps waiting for one — the bot stays quiet
@@ -425,6 +429,16 @@ export class WebhookProcessor {
                 });
 
                 console.log(`✅ Pesan WA masuk dari ${customerWaId} ("${messageBody.substring(0, 30)}") berhasil disimpan!`);
+
+                // Phone notification for the owner of the chat (or leads when unassigned); no-op without
+                // Firebase. Skipped while the bot handles an unowned chat — agents hear about it on handoff.
+                if (currentAssignedAgentId || !botFirst) PushService.notifyInboundMessage({
+                  orgId,
+                  conversationId: convId!,
+                  assignedUserId: currentAssignedAgentId ?? null,
+                  contactName: customerName || `+${customerWaId}`,
+                  preview: messageBody,
+                }).catch(() => {});
 
                 // 2d. Automatic reply (keyword menu → AI → fixed message). ChatbotService checks the
                 //     master switch, working hours, and whether a human already owns the conversation.

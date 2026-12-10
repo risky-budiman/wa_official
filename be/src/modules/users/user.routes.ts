@@ -10,6 +10,7 @@ import { db } from '../../config/database';
 import { users, teams, conversations, organizations } from '../../db/schema';
 import { authPlugin, invalidateAccountCache } from '../../middleware/auth';
 import { QueueDistributorService } from '../../services/queue-distributor.service';
+import { PushService } from '../../services/push.service';
 import type { UserRole, UserStatus } from '../../db/schema/users';
 
 /** Roles that a tenant Administrator is allowed to assign */
@@ -285,6 +286,34 @@ export class UserService {
 
 export const userRoutes = new Elysia({ prefix: '/users' })
   .use(authPlugin)
+
+  // ─── POST /users/me/push-token — mobile app registers this device for notifications
+  .post(
+    '/me/push-token',
+    async ({ user, body, set }) => {
+      if (!user || !user.orgId) {
+        set.status = 401;
+        return { success: false, error: 'Unauthorized' };
+      }
+      await PushService.registerToken(user.id, user.orgId, body.token, body.platform || 'android');
+      return { success: true, pushEnabled: PushService.isEnabled() };
+    },
+    { body: t.Object({ token: t.String({ minLength: 20, maxLength: 512 }), platform: t.Optional(t.String({ maxLength: 16 })) }) }
+  )
+
+  // ─── DELETE /users/me/push-token — on logout, stop notifying this device
+  .delete(
+    '/me/push-token',
+    async ({ user, body, set }) => {
+      if (!user) {
+        set.status = 401;
+        return { success: false, error: 'Unauthorized' };
+      }
+      await PushService.removeToken(user.id, body.token);
+      return { success: true };
+    },
+    { body: t.Object({ token: t.String({ minLength: 1, maxLength: 512 }) }) }
+  )
 
   // ─── GET /users ────────────────────────────
   .get('/', async ({ user, set }) => {

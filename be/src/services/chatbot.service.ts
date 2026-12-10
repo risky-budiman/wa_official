@@ -98,6 +98,30 @@ export class ChatbotService {
     return !!last;
   }
 
+  /**
+   * True when automatic replies are switched on and apply right now (24/7, or
+   * "outside working hours" while outside them). New and unassigned chats then go
+   * to the bot first instead of straight to an online agent, who would silence it.
+   */
+  static async isBotActive(orgId: string): Promise<boolean> {
+    const [org] = await db
+      .select({
+        operatingHours: organizations.operatingHours,
+        aiAgentConfig: organizations.aiAgentConfig,
+        chatbotConfig: organizations.chatbotConfig,
+      })
+      .from(organizations)
+      .where(eq(organizations.id, orgId))
+      .limit(1);
+    if (!org) return false;
+    const ai = parseJson<AiAgentConfig>(org.aiAgentConfig);
+    const hours = parseJson<OperatingHoursConfig>(org.operatingHours);
+    const settings = normalizeBotSettings(ai, parseJson<ChatbotConfig>(org.chatbotConfig));
+    if (!settings.enabled) return false;
+    if (ai?.triggerMode === 'OUT_OF_HOURS' && hours?.enabled && !AiAgentService.isOutOfOperatingHours(hours)) return false;
+    return true;
+  }
+
   static async processInbound(params: {
     orgId: string;
     convId: string;
@@ -168,6 +192,10 @@ export class ChatbotService {
       if (decision.kind === 'RULE' && decision.handoff) {
         // Customer asked for a human: keep the bot quiet until an agent takes the chat
         await db.update(conversations).set({ status: 'PENDING' }).where(eq(conversations.id, convId));
+        // Customer asked for a person: hand the chat to an online agent now, not on the next message
+        import('./queue-distributor.service')
+          .then(({ QueueDistributorService }) => QueueDistributorService.distribute(orgId))
+          .catch((err) => console.warn('⚠️ Handoff ke agen gagal:', err?.message || err));
         return { handledBy: 'HUMAN_HANDOFF', replyText: decision.reply };
       }
       if (decision.kind === 'RULE' && decision.thenAi) {

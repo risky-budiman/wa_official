@@ -8,6 +8,8 @@
 // "Maksimal Chat per Agen" limit. Chats whose 24-hour window has expired stay in the queue for a
 // person to take: they can only get a template, so they should not fill an agent's capacity.
 
+import { ChatbotService } from './chatbot.service';
+import { PushService } from './push.service';
 import { and, eq, isNull, ne } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { db } from '../config/database';
@@ -30,6 +32,8 @@ export class QueueDistributorService {
         .where(eq(organizations.id, orgId))
         .limit(1);
       if (!org || normalizeAssignmentRules(org.assignmentConfig).mode !== 'AUTO') return 0;
+      // Bot answering unowned chats → hand out only those where the customer asked for a person
+      const botFirst = await ChatbotService.isBotActive(orgId).catch(() => false);
 
       const queued = await db
         .select({ id: conversations.id })
@@ -39,7 +43,8 @@ export class QueueDistributorService {
             eq(conversations.organizationId, orgId),
             ne(conversations.status, 'RESOLVED'),
             isNull(conversations.assignedUserId),
-            windowStillOpen()
+            windowStillOpen(),
+            ...(botFirst ? [eq(conversations.status, 'PENDING')] : [])
           )
         )
         .orderBy(conversations.createdAt)
@@ -76,6 +81,12 @@ export class QueueDistributorService {
           action: 'ASSIGN_CHAT',
           details: { conversationId: conv.id, type: 'QUEUE_AUTO_ASSIGN', assignedTo: agentId },
         });
+        PushService.sendToUsers([agentId], {
+          title: 'Chat baru untuk Anda',
+          body: 'Pelanggan meminta bicara dengan agen.',
+          tag: `conv-${conv.id}`,
+          data: { type: 'message', conversationId: conv.id },
+        }).catch(() => {});
         assigned++;
       }
       if (assigned) console.log(`📥 Antrean: ${assigned} chat dibagikan ke agen online (${orgId})`);
