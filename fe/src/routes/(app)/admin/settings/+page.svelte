@@ -42,6 +42,15 @@
     Moon
   } from 'lucide-svelte';
   import { formatWhatsAppMarkdown } from '$lib/utils/whatsapp-formatter';
+  import {
+    codeVerificationLabel,
+    messagingLimitLabel,
+    phoneStatusLabel,
+    qualityLabel,
+    throughputLabel,
+    toneDot,
+    toneText,
+  } from '$lib/utils/meta-status';
 
   let activeTab = $state<'FACEBOOK_LOGIN' | 'MANUAL'>('FACEBOOK_LOGIN');
 
@@ -423,23 +432,12 @@ LOGIKA & KETERAMPILAN KHUSUS (SKILLS):
     }
   }
 
-  function formatMessagingTier(tierRaw?: string): string {
-    if (!tierRaw) return '2.000 Chat / 24 Jam';
-    const t = String(tierRaw).toUpperCase().trim();
-    if (t === 'TIER_250' || t === '250') return '250 Chat / 24 Jam';
-    if (t === 'TIER_1K' || t === 'TIER_1000' || t === '1000' || t === '1K') return '1.000 Chat / 24 Jam';
-    if (t === 'TIER_2K' || t === 'TIER_2000' || t === '2000' || t === '2K') return '2.000 Chat / 24 Jam';
-    if (t === 'TIER_10K' || t === 'TIER_10000' || t === '10000' || t === '10K') return '10.000 Chat / 24 Jam';
-    if (t === 'TIER_100K' || t === 'TIER_100000' || t === '100000' || t === '100K') return '100.000 Chat / 24 Jam';
-    if (t === 'TIER_UNLIMITED' || t === 'UNLIMITED') return '♾️ Unlimited / 24 Jam';
-    
-    const digits = t.replace(/[^0-9]/g, '');
-    if (digits) {
-      const num = parseInt(digits, 10);
-      return `${num.toLocaleString('id-ID')} Chat / 24 Jam`;
-    }
-    return `${tierRaw} Chat / 24 Jam`;
-  }
+  // Number status as Meta reports it; until the first sync, fall back to what we stored locally
+  let liveQuality = $derived(qualityLabel(metaLive?.qualityRating || channelStore.channel?.qualityRating));
+  let livePhoneStatus = $derived(phoneStatusLabel(metaLive?.phoneStatus));
+  let liveOtp = $derived(codeVerificationLabel(metaLive?.codeVerificationStatus, metaLive?.phoneStatus));
+  let liveLimit = $derived(messagingLimitLabel(metaLive?.messagingLimitTier, metaLive?.messagingLimitSource));
+  let liveThroughput = $derived(throughputLabel(metaLive?.throughputLevel));
 
   // Dynamic Webhook URL based on user's current environment/host
   let webhookCallbackUrl = $derived.by(() => {
@@ -937,7 +935,7 @@ LOGIKA & KETERAMPILAN KHUSUS (SKILLS):
               <div class="space-y-1">
                 <div class="flex flex-wrap items-center gap-2">
                   <h3 class="text-base font-bold text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
-                    <span>{companyName || channelStore.channel?.companyName || 'IDS Payment'}</span>
+                    <span>{companyName || channelStore.channel?.companyName || '-'}</span>
                   </h3>
                   <span class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold border border-emerald-500/20">
                     <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
@@ -1030,22 +1028,25 @@ LOGIKA & KETERAMPILAN KHUSUS (SKILLS):
               <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800/80 flex flex-col justify-between space-y-1.5">
                 <span class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Status Nomor</span>
                 <div class="flex items-center gap-1.5">
-                  <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-                  <span class="text-xs font-bold text-emerald-700 dark:text-emerald-400">TERVERIFIKASI</span>
+                  <span class="w-2 h-2 rounded-full {toneDot(livePhoneStatus.tone)}"></span>
+                  <span class="text-xs font-bold {toneText(livePhoneStatus.tone)}">{livePhoneStatus.text}</span>
                 </div>
+                <span class="text-[10px] {toneText(liveOtp.tone)}" title={liveOtp.hint || ''}>OTP: {liveOtp.text}</span>
               </div>
 
               <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800/80 flex flex-col justify-between space-y-1.5">
                 <span class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Kualitas Pesan</span>
                 <div class="flex items-center gap-1.5">
-                  <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-                  <span class="text-xs font-bold text-emerald-700 dark:text-emerald-400">{metaLive?.qualityRating || channelStore.channel?.qualityRating || 'GREEN'} (Tinggi)</span>
+                  <span class="w-2 h-2 rounded-full {toneDot(liveQuality.tone)}"></span>
+                  <span class="text-xs font-bold {toneText(liveQuality.tone)}">{liveQuality.text}</span>
                 </div>
+                <span class="text-[10px] text-slate-500 dark:text-slate-400">Kecepatan: {liveThroughput.text}</span>
               </div>
 
               <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200/80 dark:border-slate-800/80 flex flex-col justify-between space-y-1.5">
                 <span class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Limit Pesan Meta</span>
-                <span class="text-xs font-bold text-indigo-700 dark:text-indigo-400 font-mono">{formatMessagingTier(metaLive?.messagingLimitTier)}</span>
+                <span class="text-xs font-bold {liveLimit.tone === 'muted' ? toneText('muted') : 'text-indigo-700 dark:text-indigo-400'}" title="Pelanggan unik yang boleh dihubungi di luar jendela layanan 24 jam, untuk semua nomor di Business Portfolio">{liveLimit.text}</span>
+                {#if liveLimit.hint}<span class="text-[10px] font-mono text-slate-500 dark:text-slate-400">{liveLimit.hint}</span>{/if}
               </div>
             </div>
           </div>

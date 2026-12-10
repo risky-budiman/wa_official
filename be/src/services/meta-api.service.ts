@@ -21,8 +21,58 @@ export interface MetaSendTemplateParams {
   components?: any[];
 }
 
+/**
+ * Can this number be made the org's active sender?
+ * Meta reports `code_verification_status` = VERIFIED once OTP is done; for a number that has
+ * been registered for a while it turns to EXPIRED (the OTP itself expired) while the number keeps
+ * working, so EXPIRED is fine as long as Meta says the number is CONNECTED.
+ * Unknown status → don't block (same as before).
+ */
+export function isNumberVerified(codeVerificationStatus?: string | null, status?: string | null): boolean {
+  const code = (codeVerificationStatus || '').toUpperCase();
+  if (!code || code === 'VERIFIED') return true;
+  if (code === 'EXPIRED') return !status || status.toUpperCase() === 'CONNECTED';
+  return false; // NOT_VERIFIED / UNVERIFIED
+}
+
 export class MetaApiService {
   private static baseUrl = `https://graph.facebook.com/${env.META_API_VERSION}`;
+
+  /**
+   * Read extra fields of a Graph node without risking the main request: Meta rejects the whole
+   * call when one field is unknown or needs a permission the token lacks, so optional fields go
+   * in their own request. Returns null when Meta refuses.
+   */
+  static async fetchOptionalFields(nodeId: string, fields: string, accessToken: string): Promise<Record<string, any> | null> {
+    if (!nodeId || !accessToken) return null;
+    try {
+      const res = await fetch(`${this.baseUrl}/${nodeId}?fields=${fields}`, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+      });
+      const data: any = await res.json();
+      if (!res.ok || data?.error) return null;
+      return data;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * The messaging limit as Meta reports it today: `whatsapp_business_manager_messaging_limit`
+   * on the phone number (set per business portfolio, counted in unique customers per moving
+   * 24 h). Falls back to the deprecated `messaging_limit_tier` when given. null = Meta sent none.
+   */
+  static async fetchMessagingLimit(
+    phoneNumberId: string,
+    accessToken: string,
+    legacyTier?: string | null
+  ): Promise<{ tier: string | null; source: 'portfolio' | 'legacy' | null }> {
+    const data = await this.fetchOptionalFields(phoneNumberId, 'whatsapp_business_manager_messaging_limit', accessToken);
+    const tier = data?.whatsapp_business_manager_messaging_limit;
+    if (tier) return { tier: String(tier), source: 'portfolio' };
+    if (legacyTier) return { tier: String(legacyTier), source: 'legacy' };
+    return { tier: null, source: null };
+  }
 
   /**
    * Send text message to WhatsApp Cloud API
@@ -248,7 +298,7 @@ export class MetaApiService {
     if (!accessToken || !wabaId) return null;
 
     try {
-      const url = `${this.baseUrl}/${wabaId}/phone_numbers?fields=id,verified_name,display_phone_number,quality_rating,status,messaging_limit_tier,throughput`;
+      const url = `${this.baseUrl}/${wabaId}/phone_numbers?fields=id,verified_name,display_phone_number,quality_rating,status,code_verification_status,name_status,messaging_limit_tier,throughput`;
       const res = await fetch(url, {
         headers: {
           Authorization: `Bearer ${accessToken}`,
@@ -286,7 +336,8 @@ export class MetaApiService {
       if (!res.ok) {
         return null;
       }
-      return data;
+      const extra = await this.fetchOptionalFields(wabaId, 'account_review_status', accessToken);
+      return { ...data, ...(extra || {}) };
     } catch {
       return null;
     }

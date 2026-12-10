@@ -40,6 +40,19 @@
   } from "lucide-svelte";
   import type { TenantItem } from "$lib/admin/types";
   import { portal } from "$lib/admin/portal.svelte";
+  import {
+    type MetaLabel,
+    NOT_FROM_META,
+    codeVerificationLabel,
+    messagingLimitLabel,
+    nameStatusLabel,
+    phoneStatusLabel,
+    plainLabel,
+    qualityLabel,
+    reviewLabel,
+    throughputLabel,
+    toneText,
+  } from "$lib/utils/meta-status";
 
   let showMetaModal = $state(false);
   let metaOrg = $state<TenantItem | null>(null);
@@ -225,23 +238,50 @@
     }
   }
 
-  function formatMessagingTier(tierRaw?: string): string {
-    if (!tierRaw) return "2,000 Percakapan / 24 Jam";
-    const t = String(tierRaw).toUpperCase().trim();
-    if (t === "TIER_250" || t === "250") return "250 Percakapan / 24 Jam (Akun Baru)";
-    if (t === "TIER_1K" || t === "TIER_1000" || t === "1000" || t === "1K") return "1,000 Percakapan / 24 Jam (Tier 1K)";
-    if (t === "TIER_2K" || t === "TIER_2000" || t === "2000" || t === "2K") return "2,000 Percakapan / 24 Jam (Tier 2K)";
-    if (t === "TIER_10K" || t === "TIER_10000" || t === "10000" || t === "10K") return "10,000 Percakapan / 24 Jam (Tier 10K)";
-    if (t === "TIER_100K" || t === "TIER_100000" || t === "100000" || t === "100K") return "100,000 Percakapan / 24 Jam (Tier 100K)";
-    if (t === "TIER_UNLIMITED" || t === "UNLIMITED") return "♾️ Tanpa Batas / Unlimited (Tier Unlimited)";
-    
-    const digits = t.replace(/[^0-9]/g, "");
-    if (digits) {
-      const num = parseInt(digits, 10);
-      return `${num.toLocaleString("id-ID")} Percakapan / 24 Jam`;
-    }
-    return `${tierRaw} Percakapan / 24 Jam`;
-  }
+  // Result of "Uji Koneksi Meta", shown exactly as Meta returned it (no invented defaults)
+  type MetaRow = { label: string; value: MetaLabel };
+  const plain = plainLabel;
+
+  let metaPhoneRows = $derived.by((): MetaRow[] => {
+    const p = metaTestResult?.data?.phoneNumber;
+    if (!p) return [];
+    return [
+      { label: "Nomor Tampilan", value: plain(p.display_phone_number) },
+      { label: "Nama Tampilan (verified_name)", value: plain(p.verified_name) },
+      { label: "Status Nomor", value: phoneStatusLabel(p.status) },
+      { label: "Kualitas Nomor", value: qualityLabel(p.quality_rating) },
+      { label: "Verifikasi OTP", value: codeVerificationLabel(p.code_verification_status, p.status) },
+      { label: "Review Nama Tampilan", value: nameStatusLabel(p.name_status) },
+      { label: "Kecepatan Kirim", value: throughputLabel(p.throughput?.level) },
+      { label: "Platform / Mode", value: plain([p.platform_type, p.account_mode].filter(Boolean).join(" · ") || null) },
+    ];
+  });
+
+  let metaWabaRows = $derived.by((): MetaRow[] => {
+    const w = metaTestResult?.data?.waba;
+    if (!w) return [];
+    return [
+      { label: "Nama WABA", value: plain(w.name) },
+      { label: "Review Akun WABA", value: reviewLabel(w.account_review_status) },
+      { label: "Verifikasi Bisnis", value: reviewLabel(w.business_verification_status) },
+      { label: "Mata Uang & Zona Waktu", value: plain([w.currency, w.timezone_id].filter(Boolean).join(" · ") || null) },
+      {
+        label: "Metode Pembayaran Meta",
+        value: !w._fundingKnown
+          ? { text: NOT_FROM_META, hint: "Token tidak punya izin membaca data pembayaran.", tone: "muted" }
+          : w.primary_funding_id
+            ? { text: "Terhubung", tone: "good" }
+            : { text: "Belum terhubung", hint: "Tambahkan metode pembayaran di Meta Business Suite agar template berbayar bisa dikirim.", tone: "warn" },
+      },
+    ];
+  });
+
+  let metaLimit = $derived(
+    messagingLimitLabel(
+      metaTestResult?.data?.messagingLimit?.tier,
+      metaTestResult?.data?.messagingLimit?.source,
+    ),
+  );
 
   function openMetaWizard(tenant: TenantItem) {
     metaOrg = tenant;
@@ -1412,47 +1452,61 @@
                 </div>
 
                 {#if metaTestResult.data?.phoneNumber}
-                  <div
-                    class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2.5 border-t border-emerald-200 dark:border-emerald-900 text-[11px] font-mono"
-                  >
-                    <div>
-                      Nomor Tampilan: <strong>{metaTestResult.data.phoneNumber.display_phone_number || '-'}</strong>
-                    </div>
-                    <div>
-                      Nama Bisnis Terverifikasi: <strong>{metaTestResult.data.phoneNumber.verified_name || metaTestResult.data.waba?.name || metaOrg?.name}</strong>
-                    </div>
-                    <div>
-                      Kualitas Nomor: <strong class="uppercase text-emerald-600 dark:text-emerald-400">{metaTestResult.data.phoneNumber.quality_rating || 'GREEN (Sangat Baik)'}</strong>
-                    </div>
-                    <div>
-                      Status Verifikasi Nomor: <strong>{metaTestResult.data.phoneNumber.code_verification_status || 'VERIFIED'}</strong>
-                    </div>
-                    {#if metaTestResult.data.waba}
-                      <div>
-                        Mata Uang & Waktu: <strong>{metaTestResult.data.waba.currency || 'IDR'} ({metaTestResult.data.waba.timezone_id || 'Asia/Jakarta'})</strong>
+                  <div class="pt-3 border-t border-emerald-200 dark:border-emerald-900 space-y-3 text-slate-800 dark:text-slate-200">
+                    <!-- Messaging limit -->
+                    <div class="p-3 rounded-xl bg-white/70 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 flex items-start justify-between gap-3">
+                      <div class="min-w-0">
+                        <p class="font-bold flex items-center gap-1.5 text-xs">
+                          <Gauge class="w-4 h-4 text-emerald-500 shrink-0" />
+                          Batas Pesan Meta
+                        </p>
+                        <p class="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                          Pelanggan unik yang boleh dihubungi di luar jendela layanan 24 jam. Berlaku untuk semua nomor di Business Portfolio.
+                        </p>
                       </div>
-                      <div>
-                        Status Bisnis Meta: <strong class="uppercase text-emerald-600 dark:text-emerald-400">{metaTestResult.data.waba.business_verification_status || 'VERIFIED'}</strong>
+                      <div class="text-right shrink-0">
+                        <p class="text-xs font-bold {toneText(metaLimit.tone)}">{metaLimit.text}</p>
+                        {#if metaLimit.hint}<p class="text-[10px] font-mono text-slate-500 dark:text-slate-400">{metaLimit.hint}</p>{/if}
                       </div>
-                      <div class="sm:col-span-2">
-                        Metode Pembayaran Meta: <strong class="{metaTestResult.data.waba.primary_funding_id ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}">{metaTestResult.data.waba.primary_funding_id ? '🟢 Metode Pembayaran Terhubung di Meta' : '⚠️ Kartu Pembayaran Belum Terhubung di Meta Business Suite'}</strong>
-                      </div>
-                    {/if}
-                    {#if metaTestResult.data.phoneNumber?.throughput?.level}
-                      <div>
-                        Kecepatan Kirim: <strong>{metaTestResult.data.phoneNumber.throughput.level} ({metaTestResult.data.phoneNumber.throughput.messages_per_second || 80} MPS)</strong>
-                      </div>
-                    {/if}
+                    </div>
 
-                    <div class="sm:col-span-2 p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-900 dark:text-emerald-200 flex items-center justify-between font-sans shadow-xs mt-1">
-                      <span class="font-bold flex items-center gap-1.5 text-xs">
-                        <Gauge class="w-4 h-4 text-emerald-500 shrink-0" />
-                        Batas Quota Meta (Messaging Limit Tier):
-                      </span>
-                      <strong class="font-mono text-xs font-bold text-emerald-700 dark:text-emerald-300">
-                        {formatMessagingTier(metaTestResult.data.phoneNumber.messaging_limit_tier)}
-                      </strong>
+                    <!-- Phone number -->
+                    <div>
+                      <p class="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Nomor WhatsApp</p>
+                      <dl class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2">
+                        {#each metaPhoneRows as row (row.label)}
+                          <div class="min-w-0">
+                            <dt class="text-[11px] text-slate-500 dark:text-slate-400">{row.label}</dt>
+                            <dd class="text-xs font-semibold break-words {toneText(row.value.tone)}">{row.value.text}</dd>
+                            {#if row.value.hint}<dd class="text-[10px] text-slate-500 dark:text-slate-400">{row.value.hint}</dd>{/if}
+                          </div>
+                        {/each}
+                      </dl>
                     </div>
+
+                    <!-- WABA -->
+                    <div>
+                      <p class="mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">Akun WhatsApp Business (WABA)</p>
+                      {#if metaWabaRows.length}
+                        <dl class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2">
+                          {#each metaWabaRows as row (row.label)}
+                            <div class="min-w-0">
+                              <dt class="text-[11px] text-slate-500 dark:text-slate-400">{row.label}</dt>
+                              <dd class="text-xs font-semibold break-words {toneText(row.value.tone)}">{row.value.text}</dd>
+                              {#if row.value.hint}<dd class="text-[10px] text-slate-500 dark:text-slate-400">{row.value.hint}</dd>{/if}
+                            </div>
+                          {/each}
+                        </dl>
+                      {:else}
+                        <p class="text-xs text-amber-700 dark:text-amber-400">
+                          {metaTestResult.data.wabaError || "Detail WABA tidak bisa dibaca dari Meta"}
+                        </p>
+                      {/if}
+                    </div>
+
+                    <p class="text-[10px] text-slate-500 dark:text-slate-400">
+                      Semua nilai diambil langsung dari Meta Graph API. "{NOT_FROM_META}" berarti Meta tidak mengirim nilai itu.
+                    </p>
                   </div>
                 {/if}
               </div>

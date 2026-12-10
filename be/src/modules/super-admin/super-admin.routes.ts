@@ -40,6 +40,7 @@ import { promisify } from 'node:util';
 import fs from 'node:fs';
 import path from 'node:path';
 import { getActivePhone, activatePhoneNumber, notArchived, PhoneNumberInUseError } from '../../services/phone-number.service';
+import { MetaApiService } from '../../services/meta-api.service';
 
 const execAsync = promisify(exec);
 
@@ -914,14 +915,12 @@ export const superAdminRoutes = new Elysia({ prefix: '/super-admin' })
           return { success: false, error: 'Phone Number ID belum diisi atau belum tersimpan' };
         }
 
-        // Test Phone Number ID with Meta Graph API
+        // Test Phone Number ID with Meta Graph API. Core fields only: Meta rejects the whole call
+        // when one field is unknown, so extra/newer fields are read separately below.
+        const graph = `https://graph.facebook.com/${env.META_API_VERSION}`;
         const phoneRes = await fetch(
-          `https://graph.facebook.com/v21.0/${targetPhoneId}?fields=id,display_phone_number,verified_name,quality_rating,code_verification_status,platform_type,throughput,messaging_limit_tier`,
-          {
-            headers: {
-              Authorization: `Bearer ${targetToken}`,
-            },
-          }
+          `${graph}/${targetPhoneId}?fields=id,display_phone_number,verified_name,quality_rating,code_verification_status,platform_type,throughput,messaging_limit_tier`,
+          { headers: { Authorization: `Bearer ${targetToken}` } }
         );
 
         const phoneData = await phoneRes.json();
@@ -934,27 +933,46 @@ export const superAdminRoutes = new Elysia({ prefix: '/super-admin' })
           };
         }
 
-        let wabaData = null;
+        const [phoneExtra, limit] = await Promise.all([
+          MetaApiService.fetchOptionalFields(targetPhoneId, 'status,name_status,account_mode', targetToken),
+          // messaging_limit_tier is deprecated; the live limit is set per business portfolio
+          MetaApiService.fetchMessagingLimit(targetPhoneId, targetToken, phoneData.messaging_limit_tier),
+        ]);
+
+        let wabaData: any = null;
+        let wabaError: string | null = null;
         if (targetWabaId) {
           try {
             const wabaRes = await fetch(
-              `https://graph.facebook.com/v21.0/${targetWabaId}?fields=id,name,currency,timezone_id,message_template_namespace,account_review_status,business_verification_status,primary_funding_id`,
-              {
-                headers: {
-                  Authorization: `Bearer ${targetToken}`,
-                },
-              }
+              `${graph}/${targetWabaId}?fields=id,name,currency,timezone_id,account_review_status`,
+              { headers: { Authorization: `Bearer ${targetToken}` } }
             );
-            wabaData = await wabaRes.json();
-          } catch (_) {}
+            const json: any = await wabaRes.json();
+            if (!wabaRes.ok || json?.error) {
+              wabaError = json?.error?.message || 'Detail WABA tidak bisa dibaca dari Meta';
+            } else {
+              const extra = await MetaApiService.fetchOptionalFields(
+                targetWabaId,
+                'business_verification_status,primary_funding_id',
+                targetToken
+              );
+              wabaData = { ...json, ...(extra || {}), _fundingKnown: Boolean(extra && 'primary_funding_id' in extra) };
+            }
+          } catch (err: any) {
+            wabaError = err?.message || 'Detail WABA tidak bisa dibaca dari Meta';
+          }
+        } else {
+          wabaError = 'WABA ID belum diisi';
         }
 
         return {
           success: true,
-          message: 'Koneksi ke Meta WhatsApp Cloud API Terverifikasi & Aktif!',
+          message: 'Koneksi ke Meta WhatsApp Cloud API berhasil. Data di bawah diambil langsung dari Meta.',
           data: {
-            phoneNumber: phoneData,
-            waba: wabaData && !wabaData.error ? wabaData : null,
+            phoneNumber: { ...phoneData, ...(phoneExtra || {}) },
+            messagingLimit: limit,
+            waba: wabaData,
+            wabaError,
           },
         };
       } catch (e: any) {

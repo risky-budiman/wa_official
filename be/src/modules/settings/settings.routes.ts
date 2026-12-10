@@ -12,7 +12,7 @@ import { organizations, phoneNumbers, messages, conversations, broadcastCampaign
 import { normalizeAssignmentRules } from '../../services/assignment-rules';
 import { authPlugin } from '../../middleware/auth';
 import { hashApiKey } from '../../middleware/api-key-auth';
-import { MetaApiService } from '../../services/meta-api.service';
+import { MetaApiService, isNumberVerified } from '../../services/meta-api.service';
 import { AiAgentService, assertSafeLlmBaseUrl } from '../../services/ai-agent.service';
 import { buildAiSystemPrompt, humanQuietHours } from '../../services/chatbot.service';
 import { decideBotReply, normalizeBotSettings, fillTemplate } from '../../services/bot-engine';
@@ -24,6 +24,35 @@ import {
   PhoneNumberInUseError,
 } from '../../services/phone-number.service';
 import { orgMetaToken, platformPhoneNumberId } from '../../services/meta-credentials';
+
+/**
+ * WABA status for the admin settings page, exactly as Meta reported it: a field Meta did not
+ * send stays null (the page shows "Tidak tersedia") instead of being filled with a good-looking
+ * default. Locally stored values of our own active number are used only as a fallback.
+ */
+function buildMetaLive(
+  phone: any,
+  waba: any,
+  limit: { tier: string | null; source: 'portfolio' | 'legacy' | null },
+  local: { name?: string | null; qualityRating?: string | null; verifiedName?: string | null; displayPhoneNumber?: string | null }
+) {
+  return {
+    isDynamicLive: Boolean(phone || waba),
+    companyName: waba?.name || local.name || null,
+    wabaName: waba?.name || local.name || null,
+    phoneStatus: phone?.status || null,
+    codeVerificationStatus: phone?.code_verification_status || null,
+    nameStatus: phone?.name_status || null,
+    qualityRating: phone?.quality_rating || local.qualityRating || null,
+    qualityLive: Boolean(phone?.quality_rating),
+    throughputLevel: phone?.throughput?.level || null,
+    messagingLimitTier: limit.tier,
+    messagingLimitSource: limit.source,
+    verifiedName: phone?.verified_name || local.verifiedName || null,
+    displayPhoneNumber: phone?.display_phone_number || local.displayPhoneNumber || null,
+    accountReviewStatus: waba?.account_review_status || null,
+  };
+}
 
 /**
  * Make `targetPhoneId` the organization's active number. Old numbers are archived (never deleted),
@@ -315,10 +344,16 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
       } catch (_) {}
     }
 
-    // Determine Meta Limit Tier
-    const { dailyLimit, tierDisplay } = parseMessagingTier(metaPhoneDetails?.messaging_limit_tier);
+    // Meta Limit Tier — the live value is the business-portfolio limit (messaging_limit_tier is deprecated)
+    const limit = activeToken && activePhoneNumberId
+      ? await MetaApiService.fetchMessagingLimit(activePhoneNumberId, activeToken, metaPhoneDetails?.messaging_limit_tier)
+      : { tier: null, source: null };
+    const parsedTier = parseMessagingTier(limit.tier);
+    const dailyLimit = parsedTier.dailyLimit;
+    // No value from Meta → the 2.000 used for the bar is an estimate, say so
+    const tierDisplay = limit.tier ? parsedTier.tierDisplay : `${parsedTier.tierDisplay} — perkiraan, Meta tidak mengirim batas`;
 
-    const qualityRating = metaPhoneDetails?.quality_rating || phone?.qualityRating || 'GREEN';
+    const qualityRating = metaPhoneDetails?.quality_rating || phone?.qualityRating || null;
 
     // Calculate Outbound / Business-Initiated Messages in the last 24 rolling hours
     const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
@@ -373,7 +408,8 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
       success: true,
       quota: {
         dailyLimit,
-        tier: metaPhoneDetails?.messaging_limit_tier || 'TIER_2K',
+        tier: limit.tier,
+        tierSource: limit.tier ? 'META_LIVE' : 'DEFAULT',
         tierDisplay,
         totalUsed, // Consuming the 1,000 Meta limit
         remainingQuota,
@@ -383,7 +419,7 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
         broadcastSent24h: templateTotal,
         templateSent24h: templateTotal,
         qualityRating,
-        status: metaPhoneDetails?.status || phone?.status || 'CONNECTED',
+        status: metaPhoneDetails?.status || phone?.status || null,
         verifiedName: metaPhoneDetails?.verified_name || phone?.verifiedName || org?.name || '',
         displayPhoneNumber: metaPhoneDetails?.display_phone_number || phone?.displayPhoneNumber || '',
         resetWindow: 'Rolling 24-Jam (Hanya membatasi Broadcast & Notifikasi Bisnis)',
@@ -416,6 +452,7 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
 
     let metaLivePhone: any = null;
     let metaLiveWaba: any = null;
+    let metaLiveLimit: { tier: string | null; source: 'portfolio' | 'legacy' | null } = { tier: null, source: null };
 
     // Token and WABA resolution for tenant organization
     let activeAccessToken = org?.accessToken && !org.accessToken.startsWith('EAAGm0PX4ZCBO')
@@ -448,6 +485,7 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
           const currentPhone = await getActivePhone(user.orgId);
           metaLivePhone = pickMetaPhone(metaPhones, currentPhone?.phoneNumberId);
           if (metaLivePhone?.id) {
+            metaLiveLimit = await MetaApiService.fetchMessagingLimit(metaLivePhone.id, activeAccessToken, metaLivePhone.messaging_limit_tier);
             await safeUpsertPhoneNumber(
               user.orgId,
               metaLivePhone.id,
@@ -507,18 +545,12 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
       },
       webhookVerifyToken: env.META_WEBHOOK_VERIFY_TOKEN || 'c815d80a7f3608e9edc744580250728aca2574307b8fb724',
       phoneNumbers: phones,
-      metaLive: {
-        isDynamicLive: Boolean(metaLivePhone || metaLiveWaba),
-        companyName: metaLiveWaba?.name || org?.name || 'PT WhatsApp CRM Indonesia',
-        wabaName: metaLiveWaba?.name || org?.name || 'PT WhatsApp CRM Indonesia',
-        codeVerificationStatus: metaLivePhone?.code_verification_status || 'VERIFIED',
-        nameStatus: metaLivePhone?.name_status || 'APPROVED',
-        qualityRating: metaLivePhone?.quality_rating || phones[0]?.qualityRating || 'GREEN',
-        messagingLimitTier: metaLivePhone?.messaging_limit_tier || 'TIER_2K',
-        verifiedName: metaLivePhone?.verified_name || phones[0]?.verifiedName || 'Official WhatsApp Account',
-        displayPhoneNumber: metaLivePhone?.display_phone_number || phones[0]?.displayPhoneNumber || '+62 812-3456-7890',
-        accountReviewStatus: metaLiveWaba?.account_review_status || 'APPROVED',
-      },
+      metaLive: buildMetaLive(metaLivePhone, metaLiveWaba, metaLiveLimit, {
+        name: org?.name,
+        qualityRating: phones[0]?.qualityRating,
+        verifiedName: phones[0]?.verifiedName,
+        displayPhoneNumber: phones[0]?.displayPhoneNumber,
+      }),
     };
   })
 
@@ -554,12 +586,16 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
     let metaPhones: any[] | null = null;
     let metaLivePhone: any = null;
     let metaLiveWaba: any = null;
+    let metaLiveLimit: { tier: string | null; source: 'portfolio' | 'legacy' | null } = { tier: null, source: null };
 
     const isUserToken = org.accessToken && !org.accessToken.startsWith('EAAGm0PX4ZCBO');
     if (isUserToken) {
       metaPhones = await MetaApiService.fetchWabaPhoneNumbers(org.wabaId, org.accessToken);
       const currentPhone = await getActivePhone(user.orgId);
       metaLivePhone = pickMetaPhone(metaPhones, currentPhone?.phoneNumberId);
+      if (metaLivePhone?.id) {
+        metaLiveLimit = await MetaApiService.fetchMessagingLimit(metaLivePhone.id, org.accessToken, metaLivePhone.messaging_limit_tier);
+      }
       metaLiveWaba = await MetaApiService.fetchWabaDetails(org.wabaId, org.accessToken);
     }
 
@@ -600,19 +636,13 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
 
     return {
       success: true,
-      message: 'Status akun dan profil bisnis berhasil disinkronkan langsung dari Meta Graph API (' + (metaLiveWaba?.name || 'IDS') + ')!',
-      metaLive: {
-        isDynamicLive: true,
-        companyName: metaLiveWaba?.name || org?.name || 'IDS',
-        wabaName: metaLiveWaba?.name || org?.name || 'IDS',
-        codeVerificationStatus: metaLivePhone?.code_verification_status || 'VERIFIED',
-        nameStatus: metaLivePhone?.name_status || 'APPROVED',
-        qualityRating: metaLivePhone?.quality_rating || 'GREEN',
-        messagingLimitTier: metaLivePhone?.messaging_limit_tier || 'TIER_2K',
-        verifiedName: metaLivePhone?.verified_name || metaLiveWaba?.name || org?.name || '',
-        displayPhoneNumber: metaLivePhone?.display_phone_number || phone?.displayPhoneNumber || '',
-        accountReviewStatus: metaLiveWaba?.account_review_status || 'APPROVED',
-      },
+      message: 'Status akun dan profil bisnis berhasil disinkronkan langsung dari Meta Graph API' + (metaLiveWaba?.name ? ' (' + metaLiveWaba.name + ')' : '') + '!',
+      metaLive: buildMetaLive(metaLivePhone, metaLiveWaba, metaLiveLimit, {
+        name: org?.name,
+        qualityRating: phone?.qualityRating,
+        verifiedName: phone?.verifiedName,
+        displayPhoneNumber: phone?.displayPhoneNumber,
+      }),
     };
   })
 
@@ -1131,7 +1161,7 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
     const ctx = await loadNumberContext(user, set, params.phoneId);
     if ('error' in ctx) return ctx.error;
     const n = ctx.number!;
-    if (n.code_verification_status && n.code_verification_status !== 'VERIFIED') {
+    if (!isNumberVerified(n.code_verification_status, n.status)) {
       set.status = 400;
       return { success: false, error: 'Nomor ini belum diverifikasi (OTP). Selesaikan verifikasi dulu.' };
     }

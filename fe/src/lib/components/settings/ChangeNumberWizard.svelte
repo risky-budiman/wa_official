@@ -1,6 +1,7 @@
 <script lang="ts">
   import { apiRequest } from '$lib/api/client';
   import Alert from '$lib/components/ui/Alert.svelte';
+  import { isNumberVerified } from '$lib/utils/meta-status';
   import {
     X, Smartphone, Plus, CheckCircle2, ShieldCheck, MessageSquareText, PhoneCall, KeyRound,
     ArrowRight, ArrowLeft, Loader2, RefreshCw, AlertTriangle, BadgeCheck, Clock,
@@ -96,7 +97,7 @@
 
   function choose(n: WabaNumber) {
     selected = n;
-    if (n.codeVerificationStatus && n.codeVerificationStatus !== 'VERIFIED') {
+    if (!isNumberVerified(n.codeVerificationStatus, n.status)) {
       otpSent = false;
       otpCode = '';
       go('otp');
@@ -282,7 +283,7 @@
                     <p class="text-sm font-semibold tabular-nums text-slate-900 dark:text-white">{n.displayPhoneNumber}</p>
                     <p class="truncate text-xs text-slate-500 dark:text-slate-400">{n.verifiedName}</p>
                     <div class="mt-1.5 flex flex-wrap gap-1.5">
-                      {#if n.codeVerificationStatus === 'VERIFIED'}
+                      {#if isNumberVerified(n.codeVerificationStatus, n.status)}
                         <span class="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-1.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"><BadgeCheck class="h-3 w-3" /> Terverifikasi</span>
                       {:else}
                         <span class="inline-flex items-center gap-1 rounded-md bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-700 dark:bg-amber-500/10 dark:text-amber-300"><Clock class="h-3 w-3" /> Belum verifikasi OTP</span>
@@ -294,7 +295,7 @@
                     <span class="shrink-0 rounded-full bg-emerald-600 px-2.5 py-1 text-xs font-semibold text-white">Aktif</span>
                   {:else}
                     <button type="button" class="ui-btn-secondary shrink-0 !px-3 !py-1.5 text-xs" onclick={() => choose(n)}>
-                      {n.codeVerificationStatus === 'VERIFIED' ? 'Pilih' : 'Verifikasi'}
+                      {isNumberVerified(n.codeVerificationStatus, n.status) ? 'Pilih' : 'Verifikasi'}
                       <ArrowRight class="h-3.5 w-3.5" />
                     </button>
                   {/if}

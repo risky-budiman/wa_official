@@ -30,7 +30,7 @@ export function parseMessagingTier(raw: unknown) {
   const tierDisplay =
     tier === 'TIER_UNLIMITED'
       ? 'TIER_UNLIMITED (Tanpa Batas Kuota)'
-      : `${tier} (${dailyLimit.toLocaleString('id-ID')} Chat / 24 Jam)`;
+      : `${tier} (${dailyLimit.toLocaleString('id-ID')} pelanggan unik / 24 jam)`;
   return { tier, dailyLimit, tierDisplay };
 }
 
@@ -50,16 +50,20 @@ export async function fetchOrgMessagingTier(orgId: string) {
   const phoneNumberId = phone?.phoneNumberId || platformPhoneNumberId();
 
   let details: any = null;
+  let limit: { tier: string | null; source: 'portfolio' | 'legacy' | null } = { tier: null, source: null };
   if (token && phoneNumberId) {
     try {
       details = await MetaApiService.fetchPhoneNumberDetails(phoneNumberId, token);
+      // Meta deprecated messaging_limit_tier; the live value is the portfolio limit
+      limit = await MetaApiService.fetchMessagingLimit(phoneNumberId, token, details?.messaging_limit_tier);
     } catch {
       /* Meta unreachable — fall back to the default tier */
     }
   }
   return {
-    ...parseMessagingTier(details?.messaging_limit_tier),
-    live: !!details?.messaging_limit_tier,
+    ...parseMessagingTier(limit.tier),
+    live: !!limit.tier,
+    limitSource: limit.source,
     qualityRating: details?.quality_rating || phone?.qualityRating || null,
     phone,
     details,
