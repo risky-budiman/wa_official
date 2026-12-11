@@ -4,7 +4,7 @@
 // ===========================================
 
 import { Elysia, t } from 'elysia';
-import { eq, and, desc, sql, gte } from 'drizzle-orm';
+import { eq, and, desc, sql, gte, ne } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { db } from '../../config/database';
 import { env } from '../../config/env';
@@ -223,7 +223,9 @@ export const externalRoutes = new Elysia({ prefix: '/external' })
         let [conv] = await db
           .select()
           .from(conversations)
-          .where(and(eq(conversations.organizationId, orgId), eq(conversations.contactId, contact.id)))
+          // The contact's running session (as the webhook uses for their reply), not any old ticket
+          .where(and(eq(conversations.organizationId, orgId), eq(conversations.contactId, contact.id), ne(conversations.status, 'RESOLVED')))
+          .orderBy(desc(conversations.createdAt))
           .limit(1);
 
         if (!conv) {
@@ -384,7 +386,9 @@ export const externalRoutes = new Elysia({ prefix: '/external' })
         let [conv] = await db
           .select()
           .from(conversations)
-          .where(and(eq(conversations.organizationId, orgId), eq(conversations.contactId, contact.id)))
+          // The contact's running session (as the webhook uses for their reply), not any old ticket
+          .where(and(eq(conversations.organizationId, orgId), eq(conversations.contactId, contact.id), ne(conversations.status, 'RESOLVED')))
+          .orderBy(desc(conversations.createdAt))
           .limit(1);
 
         if (!conv) {

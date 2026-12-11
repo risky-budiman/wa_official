@@ -3,7 +3,7 @@
 // ===========================================
 
 import { Elysia, t } from 'elysia';
-import { eq, and, desc, inArray, isNull } from 'drizzle-orm';
+import { eq, and, desc, inArray, isNull, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { env } from '../../config/env';
 import { db } from '../../config/database';
@@ -864,6 +864,8 @@ export const templateRoutes = new Elysia({ prefix: '/templates' })
               eq(conversations.contactId, contactId)
             )
           )
+          // The running session first, else the latest one (reopened below) — never an arbitrary old ticket
+          .orderBy(sql`${conversations.status} = 'RESOLVED'`, desc(conversations.createdAt))
           .limit(1);
 
         let conversationId = existingConv?.id;

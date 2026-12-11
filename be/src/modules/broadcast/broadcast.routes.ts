@@ -3,7 +3,7 @@
 // ===========================================
 
 import { Elysia, t } from 'elysia';
-import { eq, and, desc, sql, gte } from 'drizzle-orm';
+import { eq, and, desc, sql, gte, ne } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { db } from '../../config/database';
 import { env } from '../../config/env';
@@ -256,10 +256,20 @@ export class BroadcastService {
         );
         const wamid = metaRes?.messages?.[0]?.id || `wamid.BCAST_${nanoid()}`;
 
+        // The contact's running session, like the webhook uses for their reply. Any conversation at
+        // all (no order, no status) could be a long-finished one: the broadcast landed there, pushed
+        // that old ticket to the top of the Inbox, and the customer's reply went to a new session.
         let [conv] = await db
           .select()
           .from(conversations)
-          .where(and(eq(conversations.organizationId, orgId), eq(conversations.contactId, contact.id)))
+          .where(
+            and(
+              eq(conversations.organizationId, orgId),
+              eq(conversations.contactId, contact.id),
+              ne(conversations.status, 'RESOLVED')
+            )
+          )
+          .orderBy(desc(conversations.createdAt))
           .limit(1);
         if (!conv) {
           const convId = nanoid();
