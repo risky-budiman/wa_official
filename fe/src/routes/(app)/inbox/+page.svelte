@@ -261,15 +261,41 @@
     return height - position <= threshold;
   }
 
+  /**
+   * Keep the thread pinned to the newest message while it is open at the bottom. Photos, videos and
+   * stickers finish loading after the first scroll and make the thread taller; without this the
+   * last messages ended up below the visible area. Scrolling up to read releases the pin.
+   */
+  let pinnedToBottom = true;
+  let threadContent = $state<HTMLDivElement | null>(null);
+
+  function onThreadScroll() {
+    pinnedToBottom = isUserNearBottom();
+  }
+
+  $effect(() => {
+    const content = threadContent;
+    const box = messagesContainer;
+    if (!content || !box || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (pinnedToBottom) box.scrollTop = box.scrollHeight;
+    });
+    // The messages growing (media loaded) and the visible area shrinking (a banner or the reply
+    // preview appearing above the composer) both push the newest message out of view
+    ro.observe(content);
+    ro.observe(box);
+    return () => ro.disconnect();
+  });
+
   function scrollToBottom(force = false, smooth = false) {
+    if (!force && !isUserNearBottom()) return;
+    pinnedToBottom = true;
     setTimeout(() => {
       if (messagesContainer) {
-        if (force || isUserNearBottom()) {
-          messagesContainer.scrollTo({
-            top: messagesContainer.scrollHeight,
-            behavior: smooth ? "smooth" : "auto",
-          });
-        }
+        messagesContainer.scrollTo({
+          top: messagesContainer.scrollHeight,
+          behavior: smooth ? "smooth" : "auto",
+        });
       }
     }, 60);
   }
@@ -1937,9 +1963,10 @@
       <!-- Messages thread -->
       <div
         bind:this={messagesContainer}
+        onscroll={onThreadScroll}
         class="chat-canvas flex-1 overflow-y-auto px-3 py-5 sm:px-6"
       >
-        <div class="mx-auto flex max-w-3xl flex-col gap-1.5">
+        <div bind:this={threadContent} class="mx-auto flex max-w-3xl flex-col gap-1.5">
         {#each messageDays as day}
           <!-- One block per day: its sticky label only sticks while that day is on screen,
                so "Kemarin" and "Hari ini" never pile up on top of each other -->
