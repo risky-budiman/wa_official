@@ -11,6 +11,8 @@ export interface MetaSendTextParams {
   recipientWaId: string;
   text: string;
   previewUrl?: boolean;
+  /** wamid of the message this one replies to (shown quoted in WhatsApp) */
+  replyToWamId?: string | null;
 }
 
 export interface MetaSendTemplateParams {
@@ -110,6 +112,7 @@ export class MetaApiService {
         messaging_product: 'whatsapp',
         recipient_type: 'individual',
         to: params.recipientWaId,
+        ...(params.replyToWamId ? { context: { message_id: params.replyToWamId } } : {}),
         type: 'text',
         text: {
           preview_url: params.previewUrl ?? false,
@@ -137,6 +140,7 @@ export class MetaApiService {
       mediaUrl: string;
       caption?: string;
       filename?: string;
+      replyToWamId?: string | null;
     },
     accessToken = ''
   ) {
@@ -186,6 +190,7 @@ export class MetaApiService {
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
       to: targetNumber,
+      ...(params.replyToWamId ? { context: { message_id: params.replyToWamId } } : {}),
       type: params.type,
       [params.type]: mediaPayload,
     };

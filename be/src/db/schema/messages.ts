@@ -20,6 +20,8 @@ export const messages = mysqlTable('messages', {
     .notNull()
     .references(() => conversations.id, { onDelete: 'cascade' }),
   wamId: varchar('wam_id', { length: 255 }), // Meta Message ID (wamid.HBgL...)
+  // WhatsApp "reply" (swipe-to-reply): the wamid of the quoted message
+  replyToWamId: varchar('reply_to_wam_id', { length: 255 }),
   // Broadcast campaign this message belongs to (delivery/read stats come from its status updates)
   campaignId: varchar('campaign_id', { length: 36 }),
   direction: mysqlEnum('direction', messageDirectionEnum).notNull(),

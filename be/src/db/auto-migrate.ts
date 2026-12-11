@@ -1,5 +1,6 @@
 // ===========================================
 // Database Schema Auto-Migrator & Sync Helper
+import { messageSenderTypeEnum } from './schema/messages';
 // ===========================================
 
 import { db } from '../config/database';
@@ -256,6 +257,46 @@ export async function autoMigrateSchema(): Promise<void> {
       `);
     } catch (err: any) {
       console.warn('⚠️ push_tokens migration notice:', err?.message || err);
+    }
+
+    // 8b. messages.sender_type must accept every sender the code writes (ADMINISTRATOR was added
+    //     later; an older table rejects admin replies with "Data truncated for column 'sender_type'")
+    try {
+      const [col] = rowsOf(
+        await db.execute(sql`
+          SELECT COLUMN_TYPE FROM information_schema.COLUMNS
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'messages' AND COLUMN_NAME = 'sender_type'
+        `)
+      );
+      const current: string[] = String(col?.COLUMN_TYPE || '')
+        .replace(/^enum\(|\)$/gi, '')
+        .split(',')
+        .map((v) => v.trim().replace(/^'|'$/g, ''))
+        .filter(Boolean);
+      const missing = messageSenderTypeEnum.filter((v) => !current.includes(v));
+      if (current.length > 0 && missing.length > 0) {
+        const all = [...current, ...missing].map((v) => `'${v.replace(/'/g, '')}'`).join(',');
+        await db.execute(sql.raw(`ALTER TABLE messages MODIFY sender_type ENUM(${all}) NOT NULL`));
+        console.log(`🧩 messages.sender_type ditambah: ${missing.join(', ')}`);
+      }
+    } catch (err: any) {
+      console.warn('⚠️ sender_type migration notice:', err?.message || err);
+    }
+
+    // 8a. Quoted-reply link (WhatsApp swipe-to-reply)
+    try {
+      const col = rowsOf(
+        await db.execute(sql`
+          SELECT COLUMN_NAME FROM information_schema.COLUMNS
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'messages' AND COLUMN_NAME = 'reply_to_wam_id'
+        `)
+      );
+      if (col.length === 0) {
+        await db.execute(sql`ALTER TABLE messages ADD COLUMN reply_to_wam_id VARCHAR(255) NULL AFTER wam_id`);
+        console.log('🧩 messages.reply_to_wam_id ditambahkan.');
+      }
+    } catch (err: any) {
+      console.warn('⚠️ reply_to_wam_id migration notice:', err?.message || err);
     }
 
     // 8. Old inbound "unsupported" messages: replace the raw error label with a plain explanation

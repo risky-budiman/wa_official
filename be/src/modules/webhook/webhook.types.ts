@@ -64,6 +64,8 @@ export interface MetaWebhookEntry {
         interactive?: any;
         location?: any;
         button?: any;
+        // Present when the customer swiped to reply (id = wamid of the quoted message)
+        context?: { id?: string; from?: string };
       }>;
       statuses?: Array<{
         id: string;

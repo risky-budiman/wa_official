@@ -23,6 +23,7 @@
     Shield,
     Lock,
     X,
+    Reply,
     Plus,
     Check,
     Image,
@@ -327,6 +328,71 @@
     isInternalNote: boolean;
     status: string;
     createdAt: string;
+    wamId?: string | null;
+    /** The message this one quotes (WhatsApp swipe-to-reply); missing = not in the CRM */
+    replyTo?: QuotedMessage | { missing: true } | null;
+  }
+
+  interface QuotedMessage {
+    id: string;
+    direction: string;
+    senderType: string;
+    senderName: string | null;
+    messageType: string;
+    body: string;
+    mediaMimeType?: string | null;
+  }
+
+  /** Message the agent is answering with a quote (cleared on send or chat switch) */
+  let replyTarget = $state<MessageItem | null>(null);
+
+  function canQuote(m: MessageItem): boolean {
+    return !!m.wamId && !m.id.startsWith("tmp-") && m.status !== "FAILED" && !m.isInternalNote
+      && !m.wamId.startsWith("wamid.inbound_") && !m.wamId.includes("SIMULATED");
+  }
+
+  function quoteFrom(m: MessageItem): QuotedMessage {
+    return {
+      id: m.id,
+      direction: m.senderType === "CONTACT" ? "INBOUND" : "OUTBOUND",
+      senderType: m.senderType,
+      senderName: m.senderName ?? null,
+      messageType: m.messageType || "text",
+      body: m.body || "",
+      mediaMimeType: m.mediaMimeType ?? null,
+    };
+  }
+
+  function quoteAuthor(q: QuotedMessage): string {
+    if (q.direction === "INBOUND") return selectedConv?.contact.name || "Pelanggan";
+    if (q.senderType === "BOT") return "Balasan otomatis";
+    return q.senderName || "Customer Service";
+  }
+
+  function quoteText(q: QuotedMessage): string {
+    const body = (q.body || "").replace(/^\[(DOCUMENT|VIDEO|AUDIO|IMAGE)\]\s*/i, "").trim();
+    const t = (q.messageType || "").toLowerCase();
+    const kind =
+      t === "image" ? "📷 Foto" : t === "video" ? "🎬 Video" : t === "audio" ? "🎵 Pesan suara"
+      : t === "document" ? "📄 Dokumen" : t === "sticker" ? "Stiker" : t === "template" ? "📋 Template" : "";
+    if (kind && body) return `${kind} · ${body}`;
+    return body || kind || "Pesan";
+  }
+
+  /** Jump to the quoted message in the thread and flash it */
+  function jumpToMessage(id: string) {
+    const el = document.getElementById(`msg-${id}`);
+    if (!el) return;
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    const flash = ["bg-amber-100/80", "dark:bg-amber-500/15"];
+    el.classList.add(...flash);
+    setTimeout(() => el.classList.remove(...flash), 1400);
+  }
+
+  function startReply(m: MessageItem) {
+    replyTarget = m;
+    isInternalNote = false;
+    focusMessageInput();
   }
 
   // ─── Contact chat history: the customer's earlier sessions (read-only) ───
@@ -870,6 +936,7 @@
     showSlashMenu = false;
     showEmojiPicker = false;
     sendError = null;
+    replyTarget = null;
     selectedConvId = convId;
     notificationStore.setActiveConversation(convId);
     loadMessages(convId, true);
@@ -1199,6 +1266,8 @@
     }
 
     const textToSend = messageText.trim();
+    const replyingTo = !isInternalNote && replyTarget && canQuote(replyTarget) ? replyTarget : null;
+    replyTarget = null;
     messageText = "";
     drafts.delete(targetConvId);
     resetTextareaHeight();
@@ -1220,11 +1289,13 @@
         isInternalNote,
         status: "PENDING",
         createdAt: new Date().toISOString(),
+        replyTo: replyingTo ? quoteFrom(replyingTo) : null,
       } as MessageItem);
       scrollToBottom(true);
     }
     const restoreOnFailure = (error: string) => {
       messageList = messageList.filter((m) => m.id !== tempId);
+      if (replyingTo && selectedConvId === targetConvId && !replyTarget) replyTarget = replyingTo;
       if (textToSend) {
         if (selectedConvId === targetConvId && !messageText.trim()) {
           messageText = textToSend;
@@ -1274,6 +1345,7 @@
           mediaUrl: mediaUrlToSend,
           mediaMimeType: mediaMimeTypeToSend,
           filename: filenameToSend,
+          ...(replyingTo && messageTypeToSend !== "template" ? { replyToMessageId: replyingTo.id } : {}),
         }),
       });
       isSending = false;
@@ -1356,6 +1428,27 @@
 </script>
 
 <!-- Shared media renderer for chat bubbles (works on light, tinted and dark bubbles) -->
+{#snippet quoteBlock(q: QuotedMessage | { missing: true })}
+  {#if "missing" in q}
+    <div class="mb-1.5 rounded-lg border-l-4 border-slate-300 bg-slate-100/80 px-2.5 py-1.5 text-xs italic text-slate-500 dark:border-slate-600 dark:bg-slate-900/40 dark:text-slate-400">
+      Membalas pesan yang tidak tersimpan di CRM
+    </div>
+  {:else}
+    <button
+      type="button"
+      class="mb-1.5 block w-full cursor-pointer rounded-lg border-l-4 px-2.5 py-1.5 text-left text-xs transition hover:brightness-95
+        {q.direction === 'INBOUND'
+          ? 'border-sky-500 bg-sky-50/90 dark:bg-sky-950/40'
+          : 'border-emerald-500 bg-emerald-100/70 dark:bg-emerald-950/50'}"
+      title="Lihat pesan yang dibalas"
+      onclick={() => jumpToMessage(q.id)}
+    >
+      <span class="block font-semibold {q.direction === 'INBOUND' ? 'text-sky-700 dark:text-sky-300' : 'text-emerald-700 dark:text-emerald-300'}">{quoteAuthor(q)}</span>
+      <span class="line-clamp-2 break-words text-slate-600 [overflow-wrap:anywhere] dark:text-slate-300">{quoteText(q)}</span>
+    </button>
+  {/if}
+{/snippet}
+
 {#snippet messageMedia(msg: MessageItem)}
   {#if msg.mediaUrl}
     {#if msg.mediaMimeType?.startsWith("image/") || msg.messageType === "image" || msg.messageType === "sticker" || msg.mediaUrl.match(/\.(jpg|jpeg|png|webp|gif)/i)}
@@ -1789,7 +1882,7 @@
           {:else}
             {@const inbound = msg.senderType === "CONTACT"}
             {@const isBot = msg.senderType === "BOT"}
-            <div class="flex {inbound ? 'justify-start' : 'justify-end'} {grouped ? '' : 'mt-2'}">
+            <div id="msg-{msg.id}" class="group/msg flex items-center gap-1 rounded-xl transition-colors {inbound ? 'justify-start' : 'flex-row-reverse justify-start'} {grouped ? '' : 'mt-2'}">
               <div
                 class="bubble relative max-w-[85%] px-3.5 pt-2 pb-1.5 text-sm leading-relaxed shadow-sm sm:max-w-[70%]
                   {inbound
@@ -1803,6 +1896,10 @@
                   <div class="mb-0.5 flex items-center gap-1 text-xs font-semibold {isBot ? 'text-indigo-600 dark:text-indigo-300' : 'text-emerald-700 dark:text-emerald-400'}">
                     {#if isBot}<Bot class="h-3.5 w-3.5" /> Balasan otomatis{:else if msg.senderType === "AGENT" && !msg.senderId}<Smartphone class="h-3.5 w-3.5" /> Dari aplikasi WhatsApp Business{:else}{msg.senderName || "Customer Service"}{/if}
                   </div>
+                {/if}
+
+                {#if msg.replyTo}
+                  {@render quoteBlock(msg.replyTo)}
                 {/if}
 
                 {@render messageMedia(msg)}
@@ -1833,6 +1930,17 @@
                   <p class="mt-1 max-w-xs text-right text-[11px] leading-snug text-rose-600 dark:text-rose-300">{failReason(msg)}</p>
                 {/if}
               </div>
+              {#if canQuote(msg) && selectedConv?.status !== "RESOLVED"}
+                <button
+                  type="button"
+                  class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-400 opacity-100 transition hover:bg-slate-200/70 hover:text-slate-700 focus-visible:opacity-100 sm:opacity-0 sm:group-hover/msg:opacity-100 dark:hover:bg-slate-700/60 dark:hover:text-slate-200"
+                  title="Balas pesan ini"
+                  aria-label="Balas pesan ini"
+                  onclick={() => startReply(msg)}
+                >
+                  <Reply class="h-4 w-4" />
+                </button>
+              {/if}
             </div>
           {/if}
         {/each}
@@ -2011,6 +2119,21 @@
                   Sesi 24 jam tersisa {hoursLeft}j {String(minutesLeft).padStart(2, "0")}m
                 </p>
               {/if}
+            {/if}
+
+            <!-- Replying to (quoted reply) -->
+            {#if replyTarget && !isInternalNote}
+              {@const rq = quoteFrom(replyTarget)}
+              <div class="mb-2 flex items-center gap-2 rounded-xl border-l-4 px-3 py-2 ring-1 ring-inset {rq.direction === 'INBOUND' ? 'border-sky-500 bg-sky-50/70 ring-sky-100 dark:bg-sky-950/30 dark:ring-sky-900/50' : 'border-emerald-500 bg-emerald-50/70 ring-emerald-100 dark:bg-emerald-950/30 dark:ring-emerald-900/50'}">
+                <Reply class="h-4 w-4 shrink-0 text-slate-400" />
+                <div class="min-w-0 flex-1 text-xs">
+                  <p class="font-semibold text-slate-700 dark:text-slate-200">Membalas {quoteAuthor(rq)}</p>
+                  <p class="truncate text-slate-500 dark:text-slate-400">{quoteText(rq)}</p>
+                </div>
+                <button type="button" class="flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-slate-400 hover:bg-white hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200" aria-label="Batal membalas" onclick={() => (replyTarget = null)}>
+                  <X class="h-4 w-4" />
+                </button>
+              </div>
             {/if}
 
             <!-- WhatsApp Attachment Preview Bar -->
@@ -2489,6 +2612,7 @@
                       {#if isBot}<Bot class="h-3.5 w-3.5" /> Balasan otomatis{:else if msg.senderType === "AGENT" && !msg.senderId}<Smartphone class="h-3.5 w-3.5" /> Dari aplikasi WhatsApp Business{:else}{msg.senderName || "Customer Service"}{/if}
                     </div>
                   {/if}
+                  {#if msg.replyTo}{@render quoteBlock(msg.replyTo)}{/if}
                   {@render messageMedia(msg)}
                   {#if hasRenderableBody(msg)}
                     <div class="break-words [overflow-wrap:anywhere]">{@html formatWhatsAppMarkdown(msg.body)}</div>

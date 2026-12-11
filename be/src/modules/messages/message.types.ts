@@ -12,6 +12,8 @@ export interface SendMessageBody {
   filename?: string;
   templateName?: string;
   templateComponents?: any[];
+  /** Our message id of the message being answered (sent to WhatsApp as a quoted reply) */
+  replyToMessageId?: string;
 }
 
 export interface InternalNoteBody {

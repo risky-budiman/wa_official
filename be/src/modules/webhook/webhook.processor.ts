@@ -415,6 +415,8 @@ export class WebhookProcessor {
                   id: nanoid(),
                   conversationId: convId!,
                   wamId: wamId,
+                  // Customer swiped to reply: remember which message they quoted
+                  replyToWamId: typeof msg.context?.id === 'string' ? msg.context.id : null,
                   direction: 'INBOUND',
                   senderType: 'CONTACT',
                   senderId: null,

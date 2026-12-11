@@ -2,7 +2,7 @@
 // Message Service — Sending & Internal Whispering
 // ===========================================
 
-import { eq, and, desc, asc, ne } from 'drizzle-orm';
+import { eq, and, desc, asc, ne, inArray } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { db } from '../../config/database';
 import { messages, conversations, contacts, phoneNumbers, organizations, users, messageTemplates } from '../../db/schema';
@@ -22,6 +22,17 @@ import {
   parseSuggestions,
   type SuggestMode,
 } from '../../services/reply-suggest';
+
+/** The message a reply quotes, as shown above the reply bubble. */
+export interface QuotedMessage {
+  id: string;
+  direction: string;
+  senderType: string;
+  senderName: string | null;
+  messageType: string;
+  body: string;
+  mediaMimeType: string | null;
+}
 
 export class MessageService {
   /**
@@ -64,6 +75,7 @@ export class MessageService {
         id: messages.id,
         conversationId: messages.conversationId,
         wamId: messages.wamId,
+        replyToWamId: messages.replyToWamId,
         direction: messages.direction,
         senderType: messages.senderType,
         senderId: messages.senderId,
@@ -85,7 +97,59 @@ export class MessageService {
       .limit(limit)
       .offset(offset);
 
-    return newestFirst.reverse();
+    const thread = newestFirst.reverse();
+    const quotes = await this.resolveQuotes(conversationId, thread.map((m) => m.replyToWamId));
+    return thread.map((m) => ({ ...m, replyTo: m.replyToWamId ? quotes.get(m.replyToWamId) ?? { missing: true } : null }));
+  }
+
+  /**
+   * The messages that replies quote, looked up by wamid among the same contact's conversations
+   * (a reply can quote a message from an earlier ticket).
+   */
+  static async resolveQuotes(conversationId: string, wamIds: (string | null | undefined)[]) {
+    const ids = [...new Set(wamIds.filter((x): x is string => !!x))];
+    const out = new Map<string, QuotedMessage>();
+    if (ids.length === 0) return out;
+    const [conv] = await db
+      .select({ contactId: conversations.contactId, organizationId: conversations.organizationId })
+      .from(conversations)
+      .where(eq(conversations.id, conversationId))
+      .limit(1);
+    if (!conv) return out;
+    const rows = await db
+      .select({
+        id: messages.id,
+        wamId: messages.wamId,
+        direction: messages.direction,
+        senderType: messages.senderType,
+        senderName: users.fullName,
+        messageType: messages.messageType,
+        body: messages.body,
+        mediaMimeType: messages.mediaMimeType,
+      })
+      .from(messages)
+      .innerJoin(conversations, eq(messages.conversationId, conversations.id))
+      .leftJoin(users, eq(messages.senderId, users.id))
+      .where(
+        and(
+          inArray(messages.wamId, ids),
+          eq(conversations.organizationId, conv.organizationId),
+          eq(conversations.contactId, conv.contactId)
+        )
+      );
+    for (const r of rows) {
+      if (!r.wamId) continue;
+      out.set(r.wamId, {
+        id: r.id,
+        direction: r.direction,
+        senderType: r.senderType,
+        senderName: r.senderName,
+        messageType: r.messageType,
+        body: (r.body || '').slice(0, 300),
+        mediaMimeType: r.mediaMimeType,
+      });
+    }
+    return out;
   }
 
   /**
@@ -122,6 +186,28 @@ export class MessageService {
 
     if (!phone) {
       throw new Error('Nomor telepon channel tidak ditemukan');
+    }
+
+    // Quoted reply: only to a message of this same customer that WhatsApp knows (has a wamid)
+    let replyToWamId: string | null = null;
+    let replyTo: QuotedMessage | null = null;
+    if (body.replyToMessageId) {
+      const [quoted] = await db
+        .select({ wamId: messages.wamId })
+        .from(messages)
+        .innerJoin(conversations, eq(messages.conversationId, conversations.id))
+        .where(
+          and(
+            eq(messages.id, body.replyToMessageId),
+            eq(conversations.organizationId, conv.organizationId),
+            eq(conversations.contactId, conv.contactId)
+          )
+        )
+        .limit(1);
+      if (quoted?.wamId && !quoted.wamId.startsWith('wamid.inbound_') && !quoted.wamId.includes('SIMULATED')) {
+        replyToWamId = quoted.wamId;
+        replyTo = (await this.resolveQuotes(conv.id, [replyToWamId])).get(replyToWamId) ?? null;
+      }
     }
 
     // Check 24-Hour window (if expired, require template)
@@ -183,6 +269,7 @@ export class MessageService {
         mediaUrl: body.mediaUrl as string,
         caption: caption || undefined,
         filename: mediaKind === 'document' ? fileLabel || undefined : undefined,
+        replyToWamId,
       }, activeToken);
       wamId = metaRes.messages?.[0]?.id || null;
     } else {
@@ -190,6 +277,7 @@ export class MessageService {
         phoneNumberId: phone.phoneNumberId,
         recipientWaId: conv.contact.waId,
         text: body.body || '',
+        replyToWamId,
       }, activeToken);
       wamId = metaRes.messages?.[0]?.id || null;
     }
@@ -204,6 +292,7 @@ export class MessageService {
       id: messageId,
       conversationId: conv.id,
       wamId,
+      replyToWamId: messageType === 'template' ? null : replyToWamId,
       direction: 'OUTBOUND',
       senderType,
       senderId: user.id,
@@ -252,6 +341,7 @@ export class MessageService {
       isInternalNote: false,
       status: 'SENT',
       createdAt: new Date(),
+      replyTo: messageType === 'template' ? null : replyTo,
     };
   }
 

@@ -72,6 +72,7 @@ export const messageRoutes = new Elysia({ prefix: '/messages' })
         filename: t.Optional(t.String()),
         templateName: t.Optional(t.String()),
         templateComponents: t.Optional(t.Array(t.Any())),
+        replyToMessageId: t.Optional(t.String()),
       }),
     }
   )
