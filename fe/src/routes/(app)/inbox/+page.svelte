@@ -2,6 +2,7 @@
   import { authStore } from "$lib/stores/auth.svelte";
   import { notificationStore } from "$lib/stores/notifications.svelte";
   import { apiRequest } from "$lib/api/client";
+  import ImageViewer from "$lib/components/ImageViewer.svelte";
   import { onMount, tick, untrack } from "svelte";
   import Alert from "$lib/components/ui/Alert.svelte";
   import {
@@ -3026,25 +3027,7 @@
 
 <!-- ─── 5. INLINE MEDIA LIGHTBOX MODAL ─── -->
 {#if activeLightboxUrl}
-  <!-- svelte-ignore a11y_click_events_have_key_events -->
-  <!-- svelte-ignore a11y_no_static_element_interactions -->
-  <div
-    class="fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-4 animate-in fade-in"
-    onclick={() => (activeLightboxUrl = null)}
-  >
-    <button
-      type="button"
-      class="absolute top-4 right-4 text-white hover:text-slate-300 p-2 cursor-pointer transition"
-      onclick={() => (activeLightboxUrl = null)}
-    >
-      <X class="w-7 h-7" />
-    </button>
-    <img
-      src={activeLightboxUrl}
-      alt="Preview Media WhatsApp"
-      class="max-w-full max-h-[90vh] object-contain rounded-2xl shadow-2xl"
-    />
-  </div>
+  <ImageViewer src={activeLightboxUrl} alt="Foto dari percakapan WhatsApp" onclose={() => (activeLightboxUrl = null)} />
 {/if}
 
 <!-- ─── 6. MODAL KIRIM TEMPLATE LANGSUNG DARI INBOX ─── -->
