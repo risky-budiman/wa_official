@@ -121,10 +121,15 @@ export const PushService = {
                 android: {
                   priority: 'HIGH',
                   notification: {
-                    channel_id: 'messages',
+                    // "chat_alerts" rings and vibrates (app 1.2.1+); older apps fall back to their default
+                    channel_id: 'chat_alerts',
                     // one notification per chat, updated as new messages arrive
                     tag: payload.tag,
                     sound: 'default',
+                    default_vibrate_timings: true,
+                    default_light_settings: true,
+                    notification_priority: 'PRIORITY_HIGH',
+                    visibility: 'PRIVATE',
                   },
                 },
               },
