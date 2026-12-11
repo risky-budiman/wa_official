@@ -31,6 +31,12 @@ const BACKGROUND_MS = 15000;
 const SOUND_KEY = 'wa_crm_sound_enabled';
 const DESKTOP_KEY = 'wa_crm_desktop_notif';
 
+/** Real totals behind a conversation page (the page itself is only a slice) */
+export interface ConversationListMeta {
+  total: number;
+  totalResolved: number;
+}
+
 export class NotificationStore {
   items = $state<NotificationItem[]>([]);
   soundEnabled = $state(true);
@@ -47,7 +53,7 @@ export class NotificationStore {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running = false;
   /** Pages that want every fresh /conversations result (one request feeds bell + Inbox) */
-  private listeners = new Set<(items: any[]) => void>();
+  private listeners = new Set<(items: any[], meta: ConversationListMeta) => void>();
   /** One shared audio context, unlocked by the first click/key so later chimes are not blocked */
   private audioCtx: AudioContext | null = null;
 
@@ -227,7 +233,7 @@ export class NotificationStore {
   }
 
   /** Receive every conversation list this store fetches. Returns an unsubscribe function. */
-  subscribe(cb: (items: any[]) => void) {
+  subscribe(cb: (items: any[], meta: ConversationListMeta) => void) {
     this.listeners.add(cb);
     return () => {
       this.listeners.delete(cb);
@@ -243,11 +249,13 @@ export class NotificationStore {
   }
 
   private async poll() {
-    const res = await apiRequest<{ items: any[] }>('/conversations');
+    // Inbox shape: every unfinished chat + the newest finished ones (not just "the latest 50")
+    const res = await apiRequest<{ items: any[]; total?: number; totalResolved?: number }>('/conversations?inbox=1');
     if (!res.success || !Array.isArray(res.items)) return;
+    const meta: ConversationListMeta = { total: Number(res.total ?? res.items.length), totalResolved: Number(res.totalResolved ?? 0) };
     for (const cb of this.listeners) {
       try {
-        cb(res.items);
+        cb(res.items, meta);
       } catch {
         /* a listener error must not stop notifications */
       }

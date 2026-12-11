@@ -9,6 +9,10 @@ export interface GetConversationsQuery {
   limit?: number;
   offset?: number;
   search?: string;
+  /** Only conversations that are not RESOLVED (monitoring) */
+  activeOnly?: boolean;
+  /** Inbox list: all unfinished chats + one page (limit/offset) of finished ones */
+  inbox?: boolean;
 }
 
 export interface AssignConversationBody {

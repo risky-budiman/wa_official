@@ -2,7 +2,7 @@
 // Conversation Service — Multi-Agent Collaboration
 // ===========================================
 
-import { eq, and, desc, sql, inArray, or, ne, isNull, gt } from 'drizzle-orm';
+import { eq, and, desc, sql, inArray, or, ne, isNull, gt, type SQL } from 'drizzle-orm';
 import { db } from '../../config/database';
 import {
   conversations,
@@ -51,8 +51,8 @@ export class ConversationService {
   }
 
   static async list(user: JwtPayload, query: GetConversationsQuery = {}) {
-    const limit = query.limit || 50;
-    const offset = query.offset || 0;
+    const limit = Math.min(Math.max(query.limit || 50, 1), 500);
+    const offset = Math.max(query.offset || 0, 0);
 
     let convIdsForAgent: string[] = [];
 
@@ -85,7 +85,7 @@ export class ConversationService {
       convIdsForAgent = Array.from(setIds);
 
       if (convIdsForAgent.length === 0) {
-        return { items: [], count: 0, limit, offset };
+        return { items: [], count: 0, total: 0, totalResolved: 0, limit, offset };
       }
     }
 
@@ -98,8 +98,23 @@ export class ConversationService {
     if (query.status) {
       conditions.push(eq(conversations.status, query.status));
     }
+    if (query.activeOnly) {
+      conditions.push(ne(conversations.status, 'RESOLVED'));
+    }
+    // Search in the database, not only in the page the browser already has
+    const search = query.search?.trim();
+    if (search) {
+      const like = `%${search.replace(/[\\%_]/g, (m) => '\\' + m)}%`;
+      conditions.push(
+        or(
+          sql`${contacts.name} LIKE ${like}`,
+          sql`${contacts.waId} LIKE ${like}`,
+          sql`${conversations.lastMessagePreview} LIKE ${like}`
+        )!
+      );
+    }
 
-    const rawItems = await db
+    const fetchRows = (where: SQL | undefined, lim: number, off: number) => db
       .select({
         id: conversations.id,
         status: conversations.status,
@@ -134,10 +149,35 @@ export class ConversationService {
       .leftJoin(contacts, eq(conversations.contactId, contacts.id))
       .leftJoin(phoneNumbers, eq(conversations.phoneNumberId, phoneNumbers.id))
       .leftJoin(users, eq(conversations.assignedUserId, users.id))
-      .where(and(...conditions))
+      .where(where)
       .orderBy(desc(conversations.lastMessageAt))
-      .limit(limit)
-      .offset(offset);
+      .limit(lim)
+      .offset(off);
+
+    let rawItems: Awaited<ReturnType<typeof fetchRows>>;
+    if (query.inbox) {
+      // Inbox: every unfinished chat, always (a queue or a chat in progress must never fall off the
+      // list), plus one page of finished ones — older pages via offset
+      const [open, closed] = await Promise.all([
+        offset === 0 ? fetchRows(and(...conditions, ne(conversations.status, 'RESOLVED')), 2000, 0) : Promise.resolve([]),
+        fetchRows(and(...conditions, eq(conversations.status, 'RESOLVED')), limit, offset),
+      ]);
+      rawItems = [...open, ...closed].sort(
+        (x, y) => new Date(y.lastMessageAt || 0).getTime() - new Date(x.lastMessageAt || 0).getTime()
+      );
+    } else {
+      rawItems = await fetchRows(and(...conditions), limit, offset);
+    }
+
+    // Real totals for the counters (the page above is only a slice)
+    const [totals] = await db
+      .select({
+        total: sql<number>`COUNT(*)`,
+        resolved: sql<number>`COALESCE(SUM(${conversations.status} = 'RESOLVED'), 0)`,
+      })
+      .from(conversations)
+      .leftJoin(contacts, eq(conversations.contactId, contacts.id))
+      .where(and(...conditions));
 
     // Fetch all participants for these conversations
     const convIds = rawItems.map((i) => i.id);
@@ -216,6 +256,8 @@ export class ConversationService {
     return {
       items,
       count: items.length,
+      total: Number(totals?.total || 0),
+      totalResolved: Number(totals?.resolved || 0),
       limit,
       offset,
     };

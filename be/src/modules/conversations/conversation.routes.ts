@@ -34,6 +34,8 @@ export const conversationRoutes = new Elysia({ prefix: '/conversations' })
           limit: query.limit ? Number(query.limit) : undefined,
           offset: query.offset ? Number(query.offset) : undefined,
           search: query.search,
+          activeOnly: query.active === '1',
+          inbox: query.inbox === '1',
         });
 
         return {
@@ -51,6 +53,8 @@ export const conversationRoutes = new Elysia({ prefix: '/conversations' })
         limit: t.Optional(t.String()),
         offset: t.Optional(t.String()),
         search: t.Optional(t.String()),
+        active: t.Optional(t.String()),
+        inbox: t.Optional(t.String()),
       }),
     }
   )
