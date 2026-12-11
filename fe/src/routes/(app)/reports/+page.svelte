@@ -10,6 +10,7 @@
     name: string;
     email: string;
     role: string;
+    active?: boolean;
     resolved: number;
     frt: string | null;
     art: string | null;
@@ -22,6 +23,8 @@
       totalActive: number;
       avgFirstResponseTime: string | null;
       avgResolutionTime: string | null;
+      frtWithinTargetPct?: number | null;
+      frtSamples?: number;
       csatScore: string | null;
     };
     agentPerformance: AgentSla[];
@@ -38,9 +41,15 @@
     { value: '', label: 'Semua' },
   ];
 
+  const ROLE_LABEL: Record<string, string> = { ADMINISTRATOR: 'Administrator', SUPERVISOR: 'Supervisor', AGENT: 'Agen' };
+
+  /** Last request wins: switching period quickly must not show an older answer */
+  let loadSeq = 0;
   async function loadMetrics() {
+    const seq = ++loadSeq;
     isLoading = true;
     const res = await apiRequest<SlaData>(`/analytics/sla${period ? `?days=${period}` : ''}`);
+    if (seq !== loadSeq) return;
     isLoading = false;
     if (res.success && res.overview) {
       slaData = res as any;
@@ -74,9 +83,9 @@
 
   <!-- SLA Metric Cards (no placeholder numbers: show "—" until real data exists) -->
   <div class="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-    <StatCard label="Respons Pertama (FRT)" value={slaData?.overview.avgFirstResponseTime || '—'} icon={Clock} tone="emerald" hint="Target di bawah 3 menit" />
-    <StatCard label="Durasi Tiket Selesai" value={slaData?.overview.avgResolutionTime || '—'} icon={Zap} tone="cyan" hint="Rata-rata dari tiket dibuka hingga pesan terakhir" />
-    <StatCard label="Tiket Selesai" value={slaData?.overview.totalResolved ?? '—'} icon={CheckCircle2} tone="violet" hint={period ? `Diselesaikan dalam ${period} hari terakhir` : 'Total tiket berstatus selesai'} />
+    <StatCard label="Respons Pertama (FRT)" value={slaData?.overview.avgFirstResponseTime || '—'} icon={Clock} tone="emerald" hint={slaData?.overview.frtWithinTargetPct != null ? `${slaData.overview.frtWithinTargetPct}% dari ${slaData.overview.frtSamples} chat dibalas di bawah 3 menit` : 'Target di bawah 3 menit · balasan dari CRM'} />
+    <StatCard label="Durasi Tiket Selesai" value={slaData?.overview.avgResolutionTime || '—'} icon={Zap} tone="cyan" hint="Rata-rata dari tiket dibuka hingga pesan terakhir, untuk tiket yang diselesaikan" />
+    <StatCard label="Tiket Selesai" value={slaData?.overview.totalResolved ?? '—'} icon={CheckCircle2} tone="violet" hint={period ? `Diselesaikan tim dalam ${period} hari terakhir` : 'Semua tiket yang diselesaikan tim'} />
     <StatCard label="Kepuasan Pelanggan (CSAT)" value={slaData?.overview.csatScore || '—'} icon={BarChart3} tone="amber" hint={slaData?.overview.csatScore ? 'Skala 1 – 5' : 'Survei kepuasan belum diaktifkan'} />
   </div>
 
@@ -111,8 +120,9 @@
                     {agent.name.charAt(0)}
                   </div>
                   {agent.name}
+                  {#if agent.active === false}<span class="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 dark:bg-slate-800 dark:text-slate-400">Nonaktif</span>{/if}
                 </td>
-                <td class="py-3.5 px-4 text-slate-500 dark:text-slate-400">{agent.role}</td>
+                <td class="py-3.5 px-4 text-slate-500 dark:text-slate-400">{ROLE_LABEL[agent.role] || agent.role}</td>
                 <td class="py-3.5 px-4 text-slate-900 dark:text-white font-bold">{agent.resolved} tiket</td>
                 <td class="py-3.5 px-4 font-semibold {agent.frt ? 'text-emerald-700 dark:text-emerald-400' : 'text-slate-400'}">{agent.frt ?? '—'}</td>
                 <td class="py-3.5 px-4 font-semibold {agent.art ? 'text-cyan-700 dark:text-cyan-400' : 'text-slate-400'}">{agent.art ?? '—'}</td>

@@ -67,7 +67,7 @@
 
   interface MonitoringItem {
     id: string;
-    status: 'OPEN' | 'PENDING' | 'RESOLVED' | 'UNASSIGNED';
+    status: 'OPEN' | 'PENDING' | 'RESOLVED' | 'UNASSIGNED' | 'EXPIRED';
     windowExpiresAt: string | null;
     lastMessagePreview: string | null;
     lastMessageAt: string;
@@ -162,22 +162,48 @@
   let isReassigning = $state(false);
   let feedbackToast = $state<string | null>(null);
 
-  // Stats
-  let totalActive = $derived(activeChats.filter((c) => c.status === 'OPEN' || c.status === 'PENDING').length);
-  let totalUnassigned = $derived(activeChats.filter((c) => c.status === 'UNASSIGNED' || !c.assignedUserId).length);
-  let totalResolved = $derived(activeChats.filter((c) => c.status === 'RESOLVED').length);
-  let onlineAgentsCount = $derived(teamUsers.filter((u) => u.isOnline && u.role === 'AGENT').length);
+  /** Tickets the team closed in the last 24 hours (from the SLA report); null = unknown */
+  let resolvedLast24h = $state<number | null>(null);
+
+  // Stats — activeChats holds only conversations that are not finished yet
+  let totalActive = $derived(activeChats.length);
+  let totalHandled = $derived(activeChats.filter((c) => c.assignedUserId).length);
+  let totalUnassigned = $derived(activeChats.filter((c) => !c.assignedUserId).length);
+  /** Deactivated accounts take no chats: leave them out of counts, workload and pickers */
+  let activeUsers = $derived(teamUsers.filter((u) => (u.status || 'ACTIVE') === 'ACTIVE'));
+  let agentsTotal = $derived(activeUsers.filter((u) => u.role === 'AGENT').length);
+  let onlineAgentsCount = $derived(activeUsers.filter((u) => u.isOnline && u.role === 'AGENT').length);
+
+  const STATUS_LABEL: Record<string, string> = { OPEN: 'Aktif', PENDING: 'Menunggu', UNASSIGNED: 'Antrean', EXPIRED: 'Kedaluwarsa' };
+
+  /** "14.05" today, "Kemarin 14.05" / "3 Des 14.05" for older chats */
+  function lastActivityLabel(iso: string) {
+    const d = new Date(iso);
+    const time = d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+    const today = new Date();
+    const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1);
+    if (d.toDateString() === today.toDateString()) return time;
+    if (d.toDateString() === yesterday.toDateString()) return `Kemarin ${time}`;
+    return `${d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short' })} ${time}`;
+  }
 
   async function loadData(showLoading = true) {
     if (showLoading) isLoading = true;
     isRefreshing = true;
 
     try {
-      const [convRes, usersRes, quotaRes] = await Promise.all([
-        apiRequest<{ items: any[] }>('/conversations?limit=100'),
+      const [convRes, usersRes, quotaRes, slaRes] = await Promise.all([
+        // Only unfinished conversations: closed ones are not workload, and a "latest 100" mix of
+        // old and new chats made every count on this page depend on how busy the past was
+        apiRequest<{ items: any[] }>('/conversations?active=1&limit=500'),
         apiRequest<{ items: TeamUser[] }>('/users'),
         apiRequest<{ quota: MetaQuotaData }>('/settings/waba/quota'),
+        apiRequest<{ overview: { totalResolved: number } }>('/analytics/sla?days=1'),
       ]);
+
+      if (slaRes.success && slaRes.overview) {
+        resolvedLast24h = Number(slaRes.overview.totalResolved) || 0;
+      }
 
       if (convRes.success && convRes.items) {
         activeChats = convRes.items.map(toMonitoringItem);
@@ -335,7 +361,7 @@
 
   // Group chats by Agent for Workload Matrix
   const agentWorkload = $derived(
-    teamUsers
+    activeUsers
       .filter((u) => u.role === 'AGENT' || u.role === 'SUPERVISOR')
       .map((user) => {
         const assigned = activeChats.filter(
@@ -401,7 +427,7 @@
   {/if}
 
   <div class="grid grid-cols-2 gap-4 lg:grid-cols-4">
-    <StatCard label="Obrolan aktif" value={totalActive} icon={MessageSquare} tone="emerald" hint="Sedang berlangsung" />
+    <StatCard label="Obrolan aktif" value={totalActive} icon={MessageSquare} tone="emerald" hint="{totalHandled} sedang ditangani agen" />
     <StatCard
       label="Belum ditugaskan"
       value={totalUnassigned}
@@ -411,9 +437,9 @@
       hintTone={totalUnassigned > 0 ? 'rose' : 'muted'}
     />
     <StatCard label="Agen online" icon={UserCheck} tone="blue" hint="Siap menerima chat">
-      {onlineAgentsCount}<span class="ml-1 text-sm font-medium text-slate-400">/ {teamUsers.filter((u) => u.role === 'AGENT').length}</span>
+      {onlineAgentsCount}<span class="ml-1 text-sm font-medium text-slate-400">/ {agentsTotal}</span>
     </StatCard>
-    <StatCard label="Tiket selesai" value={totalResolved} icon={CheckCircle2} tone="violet" hint="Sudah diselesaikan" />
+    <StatCard label="Selesai 24 jam" value={resolvedLast24h ?? '—'} icon={CheckCircle2} tone="violet" hint="Diselesaikan tim dalam 24 jam terakhir" />
   </div>
 
   <div class="ui-card flex flex-col gap-3 p-3 2xl:flex-row 2xl:items-center 2xl:justify-between">
@@ -430,7 +456,7 @@
       <select bind:value={selectedAgentFilter} class="ui-input w-full sm:w-44" aria-label="Filter agen">
         <option value="ALL">Semua agen</option>
         <option value="UNASSIGNED">Belum ditugaskan</option>
-        {#each teamUsers as user}
+        {#each activeUsers as user}
           <option value={user.id}>{user.fullName}</option>
         {/each}
       </select>
@@ -438,8 +464,7 @@
         <option value="ALL">Semua status</option>
         <option value="OPEN">Aktif</option>
         <option value="PENDING">Menunggu</option>
-        <option value="UNASSIGNED">Belum ditugaskan</option>
-        <option value="RESOLVED">Selesai</option>
+        <option value="UNASSIGNED">Antrean</option>
       </select>
       <select bind:value={selectedWindowFilter} class="ui-input w-full sm:w-44" aria-label="Filter sesi 24 jam">
         <option value="ALL">Semua sesi</option>
@@ -473,7 +498,7 @@
     </div>
   {:else if activeChats.length === 0}
     <div class="ui-card">
-      <EmptyState icon={MessageSquare} title="Belum ada percakapan" description="Percakapan akan muncul di sini secara real-time saat pelanggan mengirim pesan." />
+      <EmptyState icon={MessageSquare} title="Tidak ada obrolan aktif" description="Semua percakapan sudah selesai. Obrolan baru muncul di sini saat pelanggan mengirim pesan." />
     </div>
   {:else}
     <!-- VIEW 1: GRID VIEW -->
@@ -501,7 +526,6 @@
                     </div>
                   </div>
 
-                  {#if chat.status !== 'RESOLVED'}
                   <!-- 24-hr Window Badge -->
                   <span
                     class="px-2 py-0.5 rounded-full text-[10px] font-bold flex items-center gap-1 {win.isExpired
@@ -512,7 +536,6 @@
                     <Clock class="w-3 h-3" />
                     <span>{win.text}</span>
                   </span>
-                  {/if}
                 </div>
 
                 <!-- Assigned Agent & Status Row -->
@@ -527,17 +550,13 @@
                     {/if}
                   </div>
 
-                  {#if chat.status === 'RESOLVED'}
-                    <span class="inline-flex items-center gap-1 rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                      Selesai
-                    </span>
-                  {:else if chat.status === 'OPEN'}
+                  {#if chat.status === 'OPEN'}
                     <span class="inline-flex items-center gap-1 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">
                       Aktif
                     </span>
                   {:else}
                     <span class="inline-flex items-center gap-1 rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
-                      {chat.status}
+                      {STATUS_LABEL[chat.status] || chat.status}
                     </span>
                   {/if}
                 </div>
@@ -546,7 +565,7 @@
                 <div class="space-y-1 rounded-xl bg-slate-50 p-3 text-sm text-slate-700 dark:bg-slate-800/50 dark:text-slate-300">
                   <div class="flex items-center justify-between text-[10px] text-slate-400">
                     <span class="font-medium">Pesan terakhir</span>
-                    <span>{new Date(chat.lastMessageAt || chat.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
+                    <span>{lastActivityLabel(chat.lastMessageAt || chat.createdAt)}</span>
                   </div>
                   <p class="line-clamp-2 leading-relaxed">
                     {chat.lastMessagePreview || 'Belum ada riwayat pesan'}
@@ -688,7 +707,7 @@
                     class="px-2 py-1 rounded bg-emerald-50 dark:bg-emerald-950/70 border border-emerald-200 dark:border-emerald-800 text-emerald-800 dark:text-emerald-300 font-bold text-[10px] cursor-pointer"
                   >
                     <option value="">Assign ke...</option>
-                    {#each teamUsers as u}
+                    {#each activeUsers as u}
                       <option value={u.id}>{u.fullName}</option>
                     {/each}
                   </select>
@@ -699,7 +718,7 @@
         </div>
 
         <!-- Columns for each Agent -->
-        {#each teamUsers.filter(u => u.role === 'AGENT' || u.role === 'SUPERVISOR') as user}
+        {#each activeUsers.filter(u => u.role === 'AGENT' || u.role === 'SUPERVISOR') as user}
           {@const userChats = activeChats.filter(c => c.assignedUserId === user.id && c.status !== 'RESOLVED')}
           <div class="flex w-80 shrink-0 flex-col space-y-3 rounded-2xl bg-slate-100/80 p-3 ring-1 ring-inset ring-slate-200 dark:bg-slate-900/60 dark:ring-slate-800">
             <div class="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
@@ -796,7 +815,7 @@
               class="px-2.5 py-1.5 rounded-xl bg-white dark:bg-slate-800 border border-indigo-200 dark:border-indigo-800 text-xs font-semibold text-slate-800 dark:text-slate-200 focus:outline-none"
             >
               <option value="">Pilih agen tujuan…</option>
-              {#each teamUsers as u}
+              {#each activeUsers as u}
                 <option value={u.id}>{u.fullName} ({u.role})</option>
               {/each}
             </select>
@@ -822,16 +841,16 @@
           {:else}
             {#each chatMessages as msg}
               {#if msg.isInternalNote}
-                <!-- Internal Whispering Note Bubble (Yellow/Amber Locked) -->
-                <div class="space-y-1 rounded-xl border border-dashed border-amber-300 bg-amber-50/90 p-3 text-sm text-slate-800 dark:border-amber-700/60 dark:bg-amber-950/30 dark:text-amber-100">
-                  <div class="flex items-center justify-between text-[10px] font-bold text-amber-800 dark:text-amber-400">
-                    <span class="flex items-center gap-1">
-                      <Lock class="w-3 h-3" />
-                      Catatan internal · {msg.senderName || 'Supervisor'}
-                    </span>
-                    <span>{new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                  </div>
-                  <p class="leading-relaxed whitespace-pre-wrap font-sans">{msg.body}</p>
+                <!-- Internal note: on the team's side, like a reply -->
+                <div class="ml-auto max-w-[85%] space-y-1 rounded-2xl rounded-tr-md border border-dashed border-amber-300 bg-amber-50 p-3 text-sm text-slate-800 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-100">
+                  <span class="flex items-center gap-1 text-xs font-semibold text-amber-800 dark:text-amber-400">
+                    <Lock class="w-3 h-3" />
+                    Catatan internal · {msg.senderName || 'Tim'}
+                  </span>
+                  <p class="leading-relaxed whitespace-pre-wrap">{msg.body}</p>
+                  <span class="block text-right text-[11px] text-amber-700/70 dark:text-amber-400/70">
+                    {new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                  </span>
                 </div>
               {:else if msg.direction === 'INBOUND'}
                 <!-- Inbound WhatsApp from Customer -->
