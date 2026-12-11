@@ -404,14 +404,33 @@ export class WebhookProcessor {
             // 2d. Save Message (Deduplicate via Meta wamid)
             const wamId = msg.id || ('wamid.inbound_' + nanoid());
             const [existingMsg] = await db
-              .select({ id: messages.id })
+              .select({ id: messages.id, messageType: messages.messageType })
               .from(messages)
               .where(eq(messages.wamId, wamId))
               .limit(1);
 
-            if (!existingMsg) {
+            // Coexistence numbers: Meta often first delivers a customer's message as "unsupported"
+            // (131060, "currently unavailable") without content, then the real message moments later
+            // with the SAME wamid. Treating that second delivery as a duplicate threw the real text
+            // away and left only the placeholder — fill the placeholder in instead.
+            const fillsPlaceholder =
+              !!existingMsg && existingMsg.messageType === 'unsupported' && msg.type !== 'unsupported';
+
+            if (!existingMsg || fillsPlaceholder) {
               try {
-                await db.insert(messages).values({
+                if (fillsPlaceholder) {
+                  await db
+                    .update(messages)
+                    .set({
+                      messageType: msg.type,
+                      body: messageBody,
+                      mediaUrl: mediaUrl,
+                      mediaMimeType: mediaMimeType,
+                      replyToWamId: typeof msg.context?.id === 'string' ? msg.context.id : null,
+                    })
+                    .where(eq(messages.id, existingMsg!.id));
+                  console.log(`🔁 Isi pesan WA ${wamId} yang tadinya belum tersedia kini diterima.`);
+                } else await db.insert(messages).values({
                   id: nanoid(),
                   conversationId: convId!,
                   wamId: wamId,
