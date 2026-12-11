@@ -601,6 +601,12 @@
   let polledConversations: ConversationItem[] = [];
   /** Older finished chats fetched with "Muat lebih banyak" */
   let olderConversations: ConversationItem[] = [];
+  /** Older finished chats of "Milik Saya" (fetched with mine=1: the shared pages hold everyone's) */
+  let olderMine: ConversationItem[] = [];
+  /** Finished chats in the shared (everyone's) pages — the offset for the next shared page */
+  let sharedLoadedResolved = $state(0);
+  /** My finished chats on the server; null until "Milik Saya" was opened */
+  let mineResolvedTotal = $state<number | null>(null);
   /** Real totals on the server: the list only holds a slice of the finished chats */
   let conversationTotal = $state<number | null>(null);
   let resolvedTotal = $state(0);
@@ -842,30 +848,54 @@
     }).length,
   );
 
-  const loadedResolved = $derived(conversationList.filter((c) => c.status === "RESOLVED").length);
+  function isMineConv(c: ConversationItem) {
+    return c.assignedUser?.id === authStore.user?.id || !!c.participants?.some((p) => p.id === authStore.user?.id);
+  }
+  /** Admin/Supervisor on "Milik Saya": finished chats come from their own pages (mine=1) */
+  const mineMode = $derived(authStore.role !== "AGENT" && activeTab === "MINE");
+  const loadedMineResolved = $derived(conversationList.filter((c) => c.status === "RESOLVED" && isMineConv(c)).length);
+  const remainingResolved = $derived(
+    mineMode
+      ? mineResolvedTotal === null ? 0 : Math.max(mineResolvedTotal - loadedMineResolved, 0)
+      : Math.max(resolvedTotal - sharedLoadedResolved, 0),
+  );
   // "Muat lebih banyak" fetches older FINISHED chats only: pointless under "Aktif" or the queue,
   // where every unfinished chat is already loaded
   const hasMoreConversations = $derived(
-    loadedResolved < resolvedTotal && statusFilter !== "OPEN" && activeTab !== "UNASSIGNED",
+    remainingResolved > 0 && statusFilter !== "OPEN" && activeTab !== "UNASSIGNED",
   );
 
-  /** Next page of older finished chats, kept across polls */
+  /** Next page of older finished chats (everyone's, or only mine on "Milik Saya"), kept across polls */
   async function loadMoreConversations() {
     if (isLoadingMore) return;
     isLoadingMore = true;
+    const mine = mineMode;
     try {
       const res = await apiRequest<{ items: ConversationItem[]; totalResolved?: number }>(
-        `/conversations?inbox=1&limit=50&offset=${loadedResolved}`,
+        mine
+          ? `/conversations?inbox=1&mine=1&limit=50&offset=${loadedMineResolved}`
+          : `/conversations?inbox=1&limit=50&offset=${sharedLoadedResolved}`,
       );
       if (res.success && Array.isArray(res.items)) {
-        olderConversations = mergeConversations(res.items, olderConversations);
-        if (res.totalResolved !== undefined) resolvedTotal = Number(res.totalResolved);
+        if (mine) {
+          olderMine = mergeConversations(res.items, olderMine);
+          if (res.totalResolved !== undefined) mineResolvedTotal = Number(res.totalResolved);
+        } else {
+          olderConversations = mergeConversations(res.items, olderConversations);
+          if (res.totalResolved !== undefined) resolvedTotal = Number(res.totalResolved);
+        }
         applyConversations(polledConversations);
       }
     } finally {
       isLoadingMore = false;
     }
   }
+
+  // Opening "Milik Saya": fetch my finished chats and their real total (the shared list holds only
+  // the newest finished chats of everyone, so most of mine were missing)
+  $effect(() => {
+    if (mineMode && mineResolvedTotal === null) untrack(() => loadMoreConversations());
+  });
 
   // Search the server too (debounced), so chats outside the loaded list can be found
   let searchSeq = 0;
@@ -896,7 +926,9 @@
       resolvedTotal = meta.totalResolved;
     }
     // The poll only carries the newest finished chats: keep older pages the user loaded
-    const items = mergeConversations(polled, olderConversations);
+    const shared = mergeConversations(polled, olderConversations);
+    sharedLoadedResolved = shared.filter((c) => c.status === "RESOLVED").length;
+    const items = mergeConversations(shared, olderMine);
     // Shallow diffing to prevent unnecessary Svelte reactive DOM re-renders
     const isDifferent =
       conversationList.length !== items.length ||
@@ -1775,7 +1807,11 @@
             Semua ({conversationTotal ?? conversationList.length})
           </button>
           <button
-            onclick={() => (activeTab = "MINE")}
+            onclick={() => {
+              // re-read my total each time: chats get finished in the meantime
+              if (activeTab !== "MINE") mineResolvedTotal = null;
+              activeTab = "MINE";
+            }}
             class="flex-1 py-1.5 text-center rounded-lg transition cursor-pointer {activeTab ===
             'MINE'
               ? 'bg-white dark:bg-slate-800 text-emerald-600 dark:text-emerald-400 shadow-sm'
@@ -1824,7 +1860,7 @@
             : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'}"
         >
           <CheckCircle2 class="w-3 h-3" />
-          Selesai{#if activeTab === "ALL" && authStore.role !== "AGENT"} <span class="tabular-nums opacity-70">{resolvedTotal}</span>{/if}
+          Selesai{#if mineMode && mineResolvedTotal !== null} <span class="tabular-nums opacity-70">{Math.max(mineResolvedTotal, loadedMineResolved)}</span>{:else if activeTab === "ALL" || authStore.role === "AGENT"} <span class="tabular-nums opacity-70">{resolvedTotal}</span>{/if}
         </button>
       </div>
     </div>
@@ -1915,7 +1951,7 @@
             disabled={isLoadingMore}
             class="ui-btn-ghost w-full justify-center !py-2 text-xs"
           >
-            {#if isLoadingMore}<Loader2 class="h-3.5 w-3.5 animate-spin" /> Memuat…{:else}Muat lebih banyak ({resolvedTotal - loadedResolved} chat selesai lagi){/if}
+            {#if isLoadingMore}<Loader2 class="h-3.5 w-3.5 animate-spin" /> Memuat…{:else}Muat lebih banyak ({remainingResolved} chat selesai lagi){/if}
           </button>
         </div>
       {/if}

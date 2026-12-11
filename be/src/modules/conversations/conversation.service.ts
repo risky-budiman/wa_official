@@ -101,6 +101,16 @@ export class ConversationService {
     if (query.activeOnly) {
       conditions.push(ne(conversations.status, 'RESOLVED'));
     }
+    // "Milik Saya": assigned to me or I collaborate — filtered here so pages and totals are mine,
+    // not a slice of everyone's finished chats
+    if (query.mine) {
+      conditions.push(
+        or(
+          eq(conversations.assignedUserId, user.id),
+          sql`EXISTS (SELECT 1 FROM conversation_participants cp WHERE cp.conversation_id = ${conversations.id} AND cp.user_id = ${user.id})`
+        )!
+      );
+    }
     // Search in the database, not only in the page the browser already has
     const search = query.search?.trim();
     if (search) {

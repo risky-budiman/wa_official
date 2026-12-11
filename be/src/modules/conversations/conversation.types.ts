@@ -13,6 +13,8 @@ export interface GetConversationsQuery {
   activeOnly?: boolean;
   /** Inbox list: all unfinished chats + one page (limit/offset) of finished ones */
   inbox?: boolean;
+  /** Only chats assigned to the caller or where they collaborate */
+  mine?: boolean;
 }
 
 export interface AssignConversationBody {

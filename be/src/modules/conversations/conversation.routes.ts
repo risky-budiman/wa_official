@@ -36,6 +36,7 @@ export const conversationRoutes = new Elysia({ prefix: '/conversations' })
           search: query.search,
           activeOnly: query.active === '1',
           inbox: query.inbox === '1',
+          mine: query.mine === '1',
         });
 
         return {
@@ -55,6 +56,7 @@ export const conversationRoutes = new Elysia({ prefix: '/conversations' })
         search: t.Optional(t.String()),
         active: t.Optional(t.String()),
         inbox: t.Optional(t.String()),
+        mine: t.Optional(t.String()),
       }),
     }
   )
