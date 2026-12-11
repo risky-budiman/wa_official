@@ -258,6 +258,17 @@ export async function autoMigrateSchema(): Promise<void> {
       console.warn('⚠️ push_tokens migration notice:', err?.message || err);
     }
 
+    // 8. Old inbound "unsupported" messages: replace the raw error label with a plain explanation
+    try {
+      const OLD = '[Jenis pesan ini belum didukung WhatsApp Cloud API]';
+      const NEW =
+        '📱 Pelanggan mengirim jenis pesan yang tidak diteruskan WhatsApp ke CRM (mis. polling, pesan sekali lihat, atau pesan yang diedit) — lihat di HP atau minta pelanggan mengirim ulang sebagai teks';
+      await db.execute(sql`UPDATE messages SET body = ${NEW} WHERE message_type = 'unsupported' AND body = ${OLD}`);
+      await db.execute(sql`UPDATE conversations SET last_message_preview = ${NEW} WHERE last_message_preview = ${OLD}`);
+    } catch (err: any) {
+      console.warn('⚠️ unsupported-label migration notice:', err?.message || err);
+    }
+
     console.log('✅ Database schema auto-migration check complete!');
   } catch (err: any) {
     console.warn('⚠️ Auto-migration check notice:', err?.message || err);

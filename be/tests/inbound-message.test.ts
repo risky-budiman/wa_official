@@ -43,3 +43,25 @@ describe('extensionForMime', () => {
     expect(extensionForMime('application/x-unknown')).toBe('bin');
   });
 });
+
+describe('describeInbound — unsupported (131051)', () => {
+  test('edit is explained and does not open a new ticket', () => {
+    const d = describeInbound({ type: 'unsupported', unsupported: { type: 'edit' }, errors: [{ code: 131051 }] });
+    expect(d.body).toContain('mengedit');
+    expect(d.onlyInActiveConversation).toBe(true);
+    expect(d.textLike).toBe(false);
+  });
+  test('poll says it is only visible on the phone', () => {
+    const d = describeInbound({ type: 'unsupported', unsupported: { type: 'poll_creation' } });
+    expect(d.body).toContain('polling');
+    expect(d.onlyInActiveConversation).toBe(false);
+  });
+  test('131060 message not yet available', () => {
+    expect(describeInbound({ type: 'unsupported', errors: [{ code: 131060 }] }).body).toContain('belum tersedia');
+  });
+  test('unknown subtype falls back to a plain explanation, never the old error text', () => {
+    const d = describeInbound({ type: 'unsupported', unsupported: { type: 'something_new' } });
+    expect(d.body).not.toContain('belum didukung');
+    expect(d.body).toContain('minta pelanggan mengirim ulang');
+  });
+});
