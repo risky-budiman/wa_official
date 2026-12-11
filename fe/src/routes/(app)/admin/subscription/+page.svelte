@@ -410,7 +410,14 @@
             <span>{subData.organizationName}</span>
           </div>
           <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Status Akun: <strong class="text-emerald-600 dark:text-emerald-400">{subData.status}</strong>
+            Status akun:
+            {#if subData.isExpired}
+              <strong class="text-rose-600 dark:text-rose-400">Masa aktif habis</strong>
+            {:else if subData.status === 'ACTIVE'}
+              <strong class="text-emerald-600 dark:text-emerald-400">Aktif</strong>
+            {:else}
+              <strong class="text-amber-600 dark:text-amber-400">{({ SUSPENDED: 'Ditangguhkan', TRIAL: 'Uji coba', PENDING: 'Menunggu pembayaran', INACTIVE: 'Nonaktif' } as Record<string, string>)[subData.status] || subData.status}</strong>
+            {/if}
           </p>
         </div>
         <div class="pt-2 border-t border-slate-100 dark:border-slate-800/80 text-[11px] text-slate-400 flex items-center gap-1.5">
