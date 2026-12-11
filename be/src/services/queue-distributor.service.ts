@@ -108,8 +108,18 @@ export class QueueDistributorService {
   }
 
   static startWorker(intervalMs = 60000) {
-    setInterval(() => {
-      this.runCycle().catch((err) => console.warn('Queue distributor cycle notice:', err?.message || err));
+    // One cycle at a time: overlapping cycles could hand the same queued chat to two agents
+    let running = false;
+    setInterval(async () => {
+      if (running) return;
+      running = true;
+      try {
+        await this.runCycle();
+      } catch (err: any) {
+        console.warn('Queue distributor cycle notice:', err?.message || err);
+      } finally {
+        running = false;
+      }
     }, intervalMs);
     console.log('📥 Queue distributor active (Every 60s)');
   }

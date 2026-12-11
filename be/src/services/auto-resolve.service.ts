@@ -89,13 +89,22 @@ export class AutoResolveService {
    * Start recurring background worker (checks every 60 seconds)
    */
   static startWorker(intervalMs = 60000) {
-    // Initial run
-    this.runAutoResolveCycle();
-
-    // Recurring interval
-    setInterval(() => {
-      this.runAutoResolveCycle();
-    }, intervalMs);
+    // One cycle at a time: a slow cycle (database or Meta lagging) must not overlap the next one
+    // and resolve or note the same chat twice
+    let running = false;
+    const run = async () => {
+      if (running) return;
+      running = true;
+      try {
+        await this.runAutoResolveCycle();
+      } catch (err: any) {
+        console.warn('Auto-resolve cycle notice:', err?.message || err);
+      } finally {
+        running = false;
+      }
+    };
+    run();
+    setInterval(run, intervalMs);
 
     console.log('⏱️ Auto-Resolve Inactivity Worker active (Every 60s)');
   }

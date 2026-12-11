@@ -251,6 +251,9 @@ async function saveBotSettings(user: any, body: any, set: any) {
   }
 }
 
+/** Meta phone details + messaging tier per number, kept 60 s (see GET /settings/waba/quota) */
+const quotaMetaCache = new Map<string, { metaPhoneDetails: any; limit: { tier: string | null; source: any }; expires: number }>();
+
 export const settingsRoutes = new Elysia({ prefix: '/settings' })
   .use(authPlugin)
 
@@ -338,17 +341,24 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
 
     const activePhoneNumberId = phone?.phoneNumberId || platformPhoneNumberId();
 
+    // Tier and quality change rarely, while Monitoring polls every 10 s per open page: ask Meta at
+    // most once a minute per number instead of on every poll
+    const cacheKey = `${activePhoneNumberId}|${activeToken ? activeToken.slice(-12) : ''}`;
+    const cached = quotaMetaCache.get(cacheKey);
     let metaPhoneDetails: any = null;
-    if (activeToken && activePhoneNumberId) {
+    let limit: { tier: string | null; source: any } = { tier: null, source: null };
+    if (cached && cached.expires > Date.now()) {
+      ({ metaPhoneDetails, limit } = cached);
+    } else if (activeToken && activePhoneNumberId) {
       try {
         metaPhoneDetails = await MetaApiService.fetchPhoneNumberDetails(activePhoneNumberId, activeToken);
       } catch (_) {}
+      // Meta Limit Tier — the live value is the business-portfolio limit (messaging_limit_tier is deprecated)
+      limit = await MetaApiService.fetchMessagingLimit(activePhoneNumberId, activeToken, metaPhoneDetails?.messaging_limit_tier);
+      if (metaPhoneDetails || limit.tier) {
+        quotaMetaCache.set(cacheKey, { metaPhoneDetails, limit, expires: Date.now() + 60_000 });
+      }
     }
-
-    // Meta Limit Tier — the live value is the business-portfolio limit (messaging_limit_tier is deprecated)
-    const limit = activeToken && activePhoneNumberId
-      ? await MetaApiService.fetchMessagingLimit(activePhoneNumberId, activeToken, metaPhoneDetails?.messaging_limit_tier)
-      : { tier: null, source: null };
     const parsedTier = parseMessagingTier(limit.tier);
     const dailyLimit = parsedTier.dailyLimit;
     // No value from Meta → the 2.000 used for the bar is an estimate, say so

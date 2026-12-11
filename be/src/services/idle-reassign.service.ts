@@ -130,8 +130,18 @@ export class IdleReassignService {
   }
 
   static startWorker(intervalMs = 60000) {
-    setInterval(() => {
-      this.runCycle().catch((err) => console.warn('Idle rule cycle notice:', err?.message || err));
+    // One cycle at a time: overlapping cycles could move the same chat twice
+    let running = false;
+    setInterval(async () => {
+      if (running) return;
+      running = true;
+      try {
+        await this.runCycle();
+      } catch (err: any) {
+        console.warn('Idle rule cycle notice:', err?.message || err);
+      } finally {
+        running = false;
+      }
     }, intervalMs);
     console.log('⏰ Idle-reassign worker active (Every 60s)');
   }
