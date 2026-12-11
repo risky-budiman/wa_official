@@ -27,6 +27,9 @@
   let { quota, detailed = false }: Props = $props();
 
   const pct = $derived(quota.usedPercentage);
+  /** Empty when nothing is used; a sliver stays visible for small use that rounds down to 0% */
+  const barWidth = $derived(quota.totalUsed > 0 ? Math.max(pct, 2) : 0);
+  const pctLabel = $derived(quota.totalUsed > 0 && pct === 0 ? '<1%' : `${pct}%`);
   const quality = $derived(
     quota.qualityRating === 'GREEN'
       ? { label: 'Tinggi', cls: 'bg-emerald-50 text-emerald-700 ring-emerald-600/15 dark:bg-emerald-500/10 dark:text-emerald-300 dark:ring-emerald-400/20', dot: 'bg-emerald-500' }
@@ -63,7 +66,7 @@
         </span>
       {/if}
       <p class="font-mono text-sm font-semibold {pct >= 90 ? 'text-rose-600 dark:text-rose-400' : pct >= 70 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-700 dark:text-slate-300'}">
-        {fmt(quota.totalUsed)} / {fmt(quota.dailyLimit)} ({pct}%)
+        {fmt(quota.totalUsed)} / {fmt(quota.dailyLimit)} ({pctLabel})
       </p>
     </div>
   </div>
@@ -71,7 +74,7 @@
   <div class="h-2 w-full overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label="Pemakaian kuota Meta">
     <div
       class="h-full rounded-full transition-all duration-700 {pct >= 90 ? 'bg-rose-500' : pct >= 70 ? 'bg-amber-500' : 'bg-emerald-500'}"
-      style="width: {Math.max(pct, 2)}%"
+      style="width: {barWidth}%"
     ></div>
   </div>
 
