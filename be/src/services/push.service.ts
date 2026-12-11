@@ -116,22 +116,11 @@ export const PushService = {
             body: JSON.stringify({
               message: {
                 token,
-                notification: { title: payload.title, body },
-                data: payload.data || {},
-                android: {
-                  priority: 'HIGH',
-                  notification: {
-                    // "chat_alerts" rings and vibrates (app 1.2.1+); older apps fall back to their default
-                    channel_id: 'chat_alerts',
-                    // one notification per chat, updated as new messages arrive
-                    tag: payload.tag,
-                    sound: 'default',
-                    default_vibrate_timings: true,
-                    default_light_settings: true,
-                    notification_priority: 'PRIORITY_HIGH',
-                    visibility: 'PRIVATE',
-                  },
-                },
+                // Data-only: the app builds the notification itself on its ringing "chat_alerts"
+                // channel (and rings on phones that mute new channels). HIGH priority wakes it
+                // even when closed.
+                data: { ...(payload.data || {}), title: payload.title, body, tag: payload.tag || '' },
+                android: { priority: 'HIGH', ttl: '86400s' },
               },
             }),
           });
