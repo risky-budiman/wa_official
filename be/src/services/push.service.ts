@@ -156,6 +156,8 @@ export const PushService = {
     assignedUserId: string | null;
     contactName: string;
     preview: string;
+    /** The AI assistant is answering this unowned chat; said in the notification. */
+    botHandling?: boolean;
   }): Promise<void> {
     if (!loadAccount()) return;
     let recipients: string[] = [];
@@ -177,7 +179,7 @@ export const PushService = {
     }
     await PushService.sendToUsers(recipients, {
       title: opts.contactName || 'Pelanggan',
-      body: opts.preview?.trim() || 'Pesan baru',
+      body: `${opts.botHandling ? '🤖 AI membalas · ' : ''}${opts.preview?.trim() || 'Pesan baru'}`,
       tag: `conv-${opts.conversationId}`,
       data: { type: 'message', conversationId: opts.conversationId },
     });

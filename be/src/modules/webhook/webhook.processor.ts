@@ -432,14 +432,15 @@ export class WebhookProcessor {
 
                 console.log(`✅ Pesan WA masuk dari ${customerWaId} ("${messageBody.substring(0, 30)}") berhasil disimpan!`);
 
-                // Phone notification for the owner of the chat (or leads when unassigned); no-op without
-                // Firebase. Skipped while the bot handles an unowned chat — agents hear about it on handoff.
-                if (currentAssignedAgentId || !botFirst) PushService.notifyInboundMessage({
+                // Phone notification for the owner of the chat (or Admin/Supervisor when unassigned);
+                // no-op without Firebase. While the AI answers an unowned chat, leads still hear about it.
+                PushService.notifyInboundMessage({
                   orgId,
                   conversationId: convId!,
                   assignedUserId: currentAssignedAgentId ?? null,
                   contactName: customerName || `+${customerWaId}`,
                   preview: messageBody,
+                  botHandling: !currentAssignedAgentId && botFirst,
                 }).catch(() => {});
 
                 // 2d. Automatic reply (keyword menu → AI → fixed message). ChatbotService checks the
