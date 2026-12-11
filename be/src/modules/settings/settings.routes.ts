@@ -359,11 +359,12 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
     // Calculate Outbound / Business-Initiated Messages in the last 24 rolling hours
     const twentyFourHoursAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
 
-    // 1. Template Messages (Business-Initiated Outbound) in 24h
+    // 1. Templates that reached the customer (failed sends use no quota) in 24h
     const [templateStats] = await db
       .select({
         templateCount: sql<number>`COALESCE(COUNT(*), 0)`,
         uniqueTemplateContacts: sql<number>`COALESCE(COUNT(DISTINCT ${conversations.contactId}), 0)`,
+        broadcastCount: sql<number>`COALESCE(SUM(${messages.campaignId} IS NOT NULL), 0)`,
       })
       .from(messages)
       .innerJoin(conversations, eq(messages.conversationId, conversations.id))
@@ -373,15 +374,18 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
           eq(messages.direction, 'OUTBOUND'),
           eq(messages.messageType, 'template'),
           eq(messages.isInternalNote, false),
+          sql`${messages.status} <> 'FAILED'`,
           gte(messages.createdAt, twentyFourHoursAgo)
         )
       );
 
-    // 2. Regular Customer Service Replies in 24h (User-Initiated / Service Session - Free / 0 quota consumption)
+    // 2. Free replies inside the customer's 24h window, split by who answered: people (CRM or the
+    //    WhatsApp Business app on the phone) vs. the AI auto-reply. System messages are not replies.
     const [csStats] = await db
       .select({
-        csReplyCount: sql<number>`COALESCE(COUNT(*), 0)`,
-        uniqueCsConversations: sql<number>`COALESCE(COUNT(DISTINCT ${messages.conversationId}), 0)`,
+        csReplyCount: sql<number>`COALESCE(SUM(${messages.senderType} <> 'BOT'), 0)`,
+        botReplyCount: sql<number>`COALESCE(SUM(${messages.senderType} = 'BOT'), 0)`,
+        uniqueContacts: sql<number>`COALESCE(COUNT(DISTINCT ${conversations.contactId}), 0)`,
       })
       .from(messages)
       .innerJoin(conversations, eq(messages.conversationId, conversations.id))
@@ -390,15 +394,19 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
           eq(conversations.organizationId, user.orgId),
           eq(messages.direction, 'OUTBOUND'),
           sql`${messages.messageType} != 'template'`,
+          sql`${messages.senderType} <> 'SYSTEM'`,
+          sql`${messages.status} <> 'FAILED'`,
           eq(messages.isInternalNote, false),
           gte(messages.createdAt, twentyFourHoursAgo)
         )
       );
 
     const templateTotal = Number(templateStats?.templateCount || 0);
+    const broadcastTotal = Number(templateStats?.broadcastCount || 0);
     const uniqueTemplateContacts = Number(templateStats?.uniqueTemplateContacts || 0);
     const csRepliesTotal = Number(csStats?.csReplyCount || 0);
-    const uniqueContactsServed = Number(csStats?.uniqueCsConversations || 0);
+    const botRepliesTotal = Number(csStats?.botReplyCount || 0);
+    const uniqueContactsServed = Number(csStats?.uniqueContacts || 0);
 
     // Meta Tier Quota strictly measures unique business-initiated contacts reached in rolling 24 hours
     const totalUsed = uniqueTemplateContacts;
@@ -416,9 +424,10 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
         remainingQuota,
         usedPercentage,
         uniqueContactsReached: uniqueContactsServed,
-        csReplies24h: csRepliesTotal, // Live CS replies (Free / 0 Meta Limit consumption)
-        broadcastSent24h: templateTotal,
-        templateSent24h: templateTotal,
+        csReplies24h: csRepliesTotal, // replies by people (free, no Meta quota)
+        botReplies24h: botRepliesTotal, // AI auto-replies (free, no Meta quota)
+        broadcastSent24h: broadcastTotal,
+        templateSent24h: templateTotal, // every template, broadcast included (uses quota)
         qualityRating,
         status: metaPhoneDetails?.status || phone?.status || null,
         verifiedName: metaPhoneDetails?.verified_name || phone?.verifiedName || org?.name || '',

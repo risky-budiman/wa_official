@@ -7,7 +7,9 @@
     usedPercentage: number;
     uniqueContactsReached?: number;
     csReplies24h?: number;
+    botReplies24h?: number;
     broadcastSent24h?: number;
+    templateSent24h?: number;
     qualityRating?: string;
     resetWindow?: string;
   }
@@ -74,19 +76,29 @@
   </div>
 
   {#if detailed}
-    <dl class="grid grid-cols-3 gap-3 border-t border-slate-100 pt-4 dark:border-slate-800">
-      <div>
-        <dt class="text-xs text-slate-500 dark:text-slate-400">Kontak dilayani</dt>
+    <dl class="grid grid-cols-2 gap-3 border-t border-slate-100 pt-4 sm:grid-cols-4 dark:border-slate-800">
+      <div title="Pelanggan berbeda yang dibalas tim atau AI dalam 24 jam terakhir">
+        <dt class="text-xs text-slate-500 dark:text-slate-400">Pelanggan dibalas</dt>
         <dd class="mt-0.5 text-base font-semibold tabular-nums text-slate-900 dark:text-white">{fmt(quota.uniqueContactsReached)}</dd>
       </div>
-      <div title="Balasan langsung oleh CS tidak memotong kuota Meta">
-        <dt class="text-xs text-slate-500 dark:text-slate-400">Balasan CS <span class="text-emerald-600 dark:text-emerald-400">(gratis kuota)</span></dt>
+      <div title="Balasan yang diketik tim (CRM atau aplikasi WhatsApp Business) — tidak memotong kuota Meta">
+        <dt class="text-xs text-slate-500 dark:text-slate-400">Balasan tim <span class="text-emerald-600 dark:text-emerald-400">(gratis)</span></dt>
         <dd class="mt-0.5 text-base font-semibold tabular-nums text-slate-900 dark:text-white">{fmt(quota.csReplies24h)}</dd>
       </div>
-      <div title="Broadcast & notifikasi bisnis memotong kuota Meta">
-        <dt class="text-xs text-slate-500 dark:text-slate-400">Broadcast <span class="text-amber-600 dark:text-amber-400">(memakai kuota)</span></dt>
-        <dd class="mt-0.5 text-base font-semibold tabular-nums text-slate-900 dark:text-white">{fmt(quota.broadcastSent24h)}</dd>
+      <div title="Balasan otomatis AI — tidak memotong kuota Meta">
+        <dt class="text-xs text-slate-500 dark:text-slate-400">Balasan AI <span class="text-emerald-600 dark:text-emerald-400">(gratis)</span></dt>
+        <dd class="mt-0.5 text-base font-semibold tabular-nums text-slate-900 dark:text-white">{fmt(quota.botReplies24h)}</dd>
+      </div>
+      <div title="Pesan template yang terkirim (broadcast maupun dari Inbox). Kuota dihitung per pelanggan berbeda yang dihubungi lebih dulu.">
+        <dt class="text-xs text-slate-500 dark:text-slate-400">Template <span class="text-amber-600 dark:text-amber-400">(memakai kuota)</span></dt>
+        <dd class="mt-0.5 text-base font-semibold tabular-nums text-slate-900 dark:text-white">
+          {fmt(quota.templateSent24h ?? quota.broadcastSent24h)}
+          {#if quota.broadcastSent24h}<span class="text-xs font-normal text-slate-400">· {fmt(quota.broadcastSent24h)} broadcast</span>{/if}
+        </dd>
       </div>
     </dl>
+    <p class="text-xs text-slate-500 dark:text-slate-400">
+      Kuota Meta hanya terpakai saat Anda menghubungi pelanggan lebih dulu lewat template. Membalas pelanggan yang mengirim pesan lebih dulu (dalam 24 jam) gratis dan tidak dihitung.
+    </p>
   {/if}
 </div>
