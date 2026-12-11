@@ -50,12 +50,18 @@
     channelStore.checkStatus();
     notificationStore.startPolling();
 
-    if (typeof window !== 'undefined' && authStore.isAuthenticated) {
-      const prompted = sessionStorage.getItem('wa_crm_status_prompted');
-      if (!prompted) {
-        showLoginStatusPrompt = true;
-      }
+  });
+
+  // Ask once per session, and only when the server says this user really is Offline
+  // (Online is kept until logout, so most page loads need no question at all)
+  $effect(() => {
+    if (typeof window === 'undefined' || !authStore.isAuthenticated || !authStore.profileReady) return;
+    if (sessionStorage.getItem('wa_crm_status_prompted')) return;
+    if (authStore.isOnline) {
+      sessionStorage.setItem('wa_crm_status_prompted', 'true');
+      return;
     }
+    showLoginStatusPrompt = true;
   });
 
   function setLoginStatus(online: boolean) {

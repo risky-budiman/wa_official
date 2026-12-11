@@ -18,6 +18,10 @@ class AuthStore {
   impersonatorToken = $state<string | null>(null);
   impersonatorUser = $state<User | null>(null);
   isLoading = $state<boolean>(true);
+  /** The server's profile (with the real online status) has arrived since the page opened */
+  profileReady = $state<boolean>(false);
+  /** Bumped on every status change, so a profile answer that left before it cannot undo it */
+  private statusVersion = 0;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -37,7 +41,8 @@ class AuthStore {
         try {
           this.token = savedToken;
           const parsed = JSON.parse(savedUser);
-          if (parsed.isOnline === undefined) parsed.isOnline = true;
+          // Unknown until the server answers (fetchFreshProfile); never assume Online
+          if (parsed.isOnline === undefined) parsed.isOnline = false;
           this.user = parsed;
           this.fetchFreshProfile();
         } catch {
@@ -50,15 +55,21 @@ class AuthStore {
 
   async fetchFreshProfile() {
     if (!this.token) return;
+    const versionAtStart = this.statusVersion;
     try {
       const res = await apiRequest<{ user: User }>('/auth/me');
       if (res.success && res.user) {
+        // The user chose a status while this request was on its way: their choice wins
+        if (this.statusVersion !== versionAtStart && this.user) res.user.isOnline = this.user.isOnline;
         this.user = res.user;
         if (typeof window !== 'undefined') {
           localStorage.setItem('wa_crm_user', JSON.stringify(res.user));
         }
       }
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      this.profileReady = true;
+    }
   }
 
   get isAuthenticated(): boolean {
@@ -134,6 +145,7 @@ class AuthStore {
 
   async setOnlineStatus(targetStatus: boolean) {
     if (this.user) {
+      this.statusVersion++;
       this.user.isOnline = targetStatus;
       if (typeof window !== 'undefined') {
         localStorage.setItem('wa_crm_user', JSON.stringify(this.user));
