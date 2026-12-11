@@ -6,6 +6,7 @@
   import PageHeader from '$lib/components/ui/PageHeader.svelte';
   import { apiRequest } from '$lib/api/client';
   import { authStore } from '$lib/stores/auth.svelte';
+  import { notificationStore } from '$lib/stores/notifications.svelte';
   import { onMount, onDestroy } from 'svelte';
   import {
     Eye,
@@ -248,8 +249,10 @@
 
   async function loadMessages(conversationId: string, showLoading = true) {
     if (showLoading) isLoadingMessages = true;
-    const res = await apiRequest<{ items: ChatMessage[] }>(`/messages/${conversationId}?limit=30`);
+    const res = await apiRequest<{ items: ChatMessage[] }>(`/messages/${conversationId}?limit=30&peek=1`);
     if (showLoading) isLoadingMessages = false;
+    // Answer for a chat the supervisor already closed or switched away from
+    if (selectedChat?.id !== conversationId) return;
     if (res.success && res.items) {
       chatMessages = res.items;
     }
@@ -588,6 +591,7 @@
                 <!-- Open in Inbox Link -->
                 <a
                   href="/inbox"
+                  onclick={() => (notificationStore.pendingOpen = chat.id)}
                   class="py-1.5 px-3 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-bold flex items-center gap-1.5 transition"
                 >
                   <span>Buka Inbox</span>
@@ -912,6 +916,7 @@
             <span class="text-[11px]">Ingin balas langsung ke customer?</span>
             <a
               href="/inbox"
+              onclick={() => { if (selectedChat) notificationStore.pendingOpen = selectedChat.id; }}
               class="font-bold text-emerald-600 hover:text-emerald-500 flex items-center gap-1"
             >
               <span>Buka Percakapan di Inbox</span>

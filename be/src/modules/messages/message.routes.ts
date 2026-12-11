@@ -22,6 +22,9 @@ export const messageRoutes = new Elysia({ prefix: '/messages' })
         const data = await MessageService.list(user, params.conversationId, {
           limit: query.limit ? Number(query.limit) : undefined,
           offset: query.offset ? Number(query.offset) : undefined,
+          before: query.before,
+          beforeId: query.beforeId,
+          peek: query.peek === '1',
         });
 
         return {
@@ -37,6 +40,9 @@ export const messageRoutes = new Elysia({ prefix: '/messages' })
       query: t.Object({
         limit: t.Optional(t.String()),
         offset: t.Optional(t.String()),
+        before: t.Optional(t.String()),
+        beforeId: t.Optional(t.String()),
+        peek: t.Optional(t.String()),
       }),
     }
   )

@@ -24,4 +24,9 @@ export interface InternalNoteBody {
 export interface GetMessagesQuery {
   limit?: number;
   offset?: number;
+  /** Cursor: only messages older than this one (createdAt ISO + id of the oldest loaded message) */
+  before?: string;
+  beforeId?: string;
+  /** Look without reading: leave the customer's messages unread (supervisor monitoring) */
+  peek?: boolean;
 }

@@ -609,6 +609,11 @@
   let searchResults = $state<ConversationItem[]>([]);
   let isSearching = $state(false);
   let messageList = $state<MessageItem[]>([]);
+  /** Older messages loaded with "Muat pesan sebelumnya" (the poll only carries the newest page) */
+  let olderMessages: MessageItem[] = [];
+  let olderMessagesFor: string | null = null;
+  let hasOlderMessages = $state(false);
+  let isLoadingOlder = $state(false);
   /** Messages grouped per calendar day (keeps the original index for sender grouping). */
   const messageDays = $derived.by(() => {
     const days: { key: string; label: string; items: { msg: MessageItem; i: number }[] }[] = [];
@@ -923,17 +928,27 @@
     }
   }
 
+  const byTime = (a: MessageItem, b: MessageItem) =>
+    new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+
   async function loadMessages(convId: string, forceScroll = false) {
+    if (olderMessagesFor !== convId) {
+      olderMessages = [];
+      olderMessagesFor = convId;
+    }
     try {
-      const res = await apiRequest<{ items: MessageItem[] }>(
+      const res = await apiRequest<{ items: MessageItem[]; hasMore?: boolean }>(
         `/messages/${convId}`,
       );
+      // A slow answer for the chat we just left must not land in the chat now open
+      if (convId !== selectedConvId) return;
       if (res.success && res.items) {
         const prevCount = messageList.length;
-        const sorted = [...res.items].sort(
-          (a, b) =>
-            new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
-        );
+        const latest = [...res.items].sort(byTime);
+        if (olderMessages.length === 0) hasOlderMessages = !!res.hasMore;
+        // Keep the older pages the agent loaded; the poll only returns the newest messages
+        const seen = new Set(latest.map((m) => m.id));
+        const sorted = [...olderMessages.filter((m) => !seen.has(m.id)), ...latest];
         const wasNearBottom = isUserNearBottom();
 
         const isDiff =
@@ -956,6 +971,34 @@
       }
     } catch (err) {
       console.error("Failed to load messages:", err);
+    }
+  }
+
+  /** Fetch the page of messages before the oldest one shown, keeping the reader's place */
+  async function loadOlderMessages() {
+    const convId = selectedConvId;
+    const oldest = messageList.find((m) => !m.id.startsWith("tmp-"));
+    if (!convId || !oldest || isLoadingOlder) return;
+    isLoadingOlder = true;
+    // Reading history: growth at the top must not pull the view back to the newest message
+    pinnedToBottom = false;
+    try {
+      const res = await apiRequest<{ items: MessageItem[]; hasMore?: boolean }>(
+        `/messages/${convId}?limit=100&before=${encodeURIComponent(new Date(oldest.createdAt).toISOString())}&beforeId=${encodeURIComponent(oldest.id)}`,
+      );
+      if (convId !== selectedConvId || !res.success || !Array.isArray(res.items)) return;
+      const box = messagesContainer;
+      const fromBottom = box ? box.scrollHeight - box.scrollTop : 0;
+      const seen = new Set(messageList.map((m) => m.id));
+      const fresh = res.items.filter((m) => !seen.has(m.id));
+      olderMessages = [...fresh, ...olderMessages].sort(byTime);
+      messageList = [...fresh, ...messageList].sort(byTime);
+      hasOlderMessages = !!res.hasMore;
+      // Same message stays under the reader's eyes after the older ones appear above it
+      await tick();
+      if (box) box.scrollTop = box.scrollHeight - fromBottom;
+    } finally {
+      isLoadingOlder = false;
     }
   }
 
@@ -1967,6 +2010,18 @@
         class="chat-canvas flex-1 overflow-y-auto px-3 py-5 sm:px-6"
       >
         <div bind:this={threadContent} class="mx-auto flex max-w-3xl flex-col gap-1.5">
+        {#if hasOlderMessages}
+          <div class="flex justify-center pb-1">
+            <button
+              type="button"
+              onclick={loadOlderMessages}
+              disabled={isLoadingOlder}
+              class="inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-white px-3 py-1 text-xs font-medium text-slate-600 shadow-sm ring-1 ring-slate-200 transition hover:text-slate-900 disabled:opacity-60 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700"
+            >
+              {#if isLoadingOlder}<Loader2 class="h-3.5 w-3.5 animate-spin" /> Memuat…{:else}<History class="h-3.5 w-3.5" /> Muat pesan sebelumnya{/if}
+            </button>
+          </div>
+        {/if}
         {#each messageDays as day}
           <!-- One block per day: its sticky label only sticks while that day is on screen,
                so "Kemarin" and "Hari ini" never pile up on top of each other -->

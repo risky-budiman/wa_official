@@ -2,7 +2,7 @@
 // Message Service — Sending & Internal Whispering
 // ===========================================
 
-import { eq, and, desc, asc, ne, inArray } from 'drizzle-orm';
+import { eq, and, desc, asc, ne, inArray, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { db } from '../../config/database';
 import { messages, conversations, contacts, phoneNumbers, organizations, users, messageTemplates } from '../../db/schema';
@@ -42,22 +42,27 @@ export class MessageService {
     // 🔒 Enforce access verification: Agent only has access to their assigned chats!
     await ConversationService.getById(user, conversationId);
 
-    // Auto-mark inbound messages as READ when viewed
-    await db
-      .update(messages)
-      .set({ status: 'READ' })
-      .where(
-        and(
-          eq(messages.conversationId, conversationId),
-          eq(messages.direction, 'INBOUND'),
-          ne(messages.status, 'READ')
-        )
-      );
+    // Opening the chat reads the customer's messages. A supervisor peeking from Monitoring, or a
+    // page of older history, must not take the unread state away from the agent who owns the chat.
+    if (!query.peek && !query.before) {
+      await db
+        .update(messages)
+        .set({ status: 'READ' })
+        .where(
+          and(
+            eq(messages.conversationId, conversationId),
+            eq(messages.direction, 'INBOUND'),
+            ne(messages.status, 'READ')
+          )
+        );
+    }
 
-    const items = await this.fetchThread(conversationId, query);
+    const { items, hasMore } = await this.fetchThreadPage(conversationId, query);
     return {
       items,
       count: items.length,
+      /** Older messages exist before the first item (load them with before/beforeId) */
+      hasMore,
     };
   }
 
@@ -66,8 +71,19 @@ export class MessageService {
    * callers verify access first (list() above, or the contact's chat history).
    */
   static async fetchThread(conversationId: string, query: GetMessagesQuery = {}) {
+    return (await this.fetchThreadPage(conversationId, query)).items;
+  }
+
+  /** One page of the thread (newest first in the database, returned oldest → newest) + whether older ones exist. */
+  static async fetchThreadPage(conversationId: string, query: GetMessagesQuery = {}) {
     const limit = Math.min(query.limit || 200, 500);
     const offset = query.offset || 0;
+    const before = query.before ? new Date(query.before) : null;
+    const cursor = before && !isNaN(before.getTime())
+      ? query.beforeId
+        ? sql`(${messages.createdAt} < ${before} OR (${messages.createdAt} = ${before} AND ${messages.id} < ${query.beforeId}))`
+        : sql`${messages.createdAt} < ${before}`
+      : undefined;
 
     // Fetch the NEWEST messages first (so long chats show the latest messages), then return them oldest → newest
     const newestFirst = await db
@@ -92,14 +108,18 @@ export class MessageService {
       })
       .from(messages)
       .leftJoin(users, eq(messages.senderId, users.id))
-      .where(eq(messages.conversationId, conversationId))
-      .orderBy(desc(messages.createdAt))
-      .limit(limit)
+      .where(and(eq(messages.conversationId, conversationId), cursor))
+      .orderBy(desc(messages.createdAt), desc(messages.id))
+      .limit(limit + 1) // one extra row tells whether older messages exist
       .offset(offset);
 
-    const thread = newestFirst.reverse();
+    const hasMore = newestFirst.length > limit;
+    const thread = newestFirst.slice(0, limit).reverse();
     const quotes = await this.resolveQuotes(conversationId, thread.map((m) => m.replyToWamId));
-    return thread.map((m) => ({ ...m, replyTo: m.replyToWamId ? quotes.get(m.replyToWamId) ?? { missing: true } : null }));
+    return {
+      items: thread.map((m) => ({ ...m, replyTo: m.replyToWamId ? quotes.get(m.replyToWamId) ?? { missing: true } : null })),
+      hasMore,
+    };
   }
 
   /**
