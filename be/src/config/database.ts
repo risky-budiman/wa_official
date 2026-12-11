@@ -21,6 +21,14 @@ const pool = mysql.createPool({
   queueLimit: 0,
 });
 
+// The driver writes and reads DATETIMEs as UTC ('Z'), so the session must be UTC too: otherwise
+// DEFAULT CURRENT_TIMESTAMP / NOW() use the server's local zone (e.g. WIB, +7) and rows the database
+// stamps itself (internal notes, system notes, logs) land hours away from rows the app stamps.
+// The command is queued on the new connection before any query that borrows it.
+pool.pool.on('connection', (conn: any) => {
+  conn.query("SET time_zone = '+00:00'");
+});
+
 // Create Drizzle ORM instance with schema
 export const db = drizzle(pool, {
   schema,

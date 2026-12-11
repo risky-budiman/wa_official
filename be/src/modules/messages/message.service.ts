@@ -358,6 +358,8 @@ export class MessageService {
     }
 
     const messageId = nanoid();
+    // Same clock as every other message, so the note sits where it was written in the thread
+    const createdAt = new Date();
     const senderType = (user.role === 'SUPER_ADMIN' || user.role === 'CO_SUPER_ADMIN' || user.role === 'ADMIN_FINANCE' || user.role === 'ADMIN_SUPPORT')
       ? 'ADMINISTRATOR'
       : (user.role as 'ADMINISTRATOR' | 'SUPERVISOR' | 'AGENT');
@@ -373,6 +375,7 @@ export class MessageService {
       body: body.body,
       isInternalNote: true,
       status: 'SENT',
+      createdAt,
     });
 
     return {
@@ -381,7 +384,7 @@ export class MessageService {
       body: body.body,
       senderType: user.role,
       isInternalNote: true,
-      createdAt: new Date(),
+      createdAt,
     };
   }
 

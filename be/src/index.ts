@@ -27,11 +27,13 @@ import { AutoResolveService } from './services/auto-resolve.service';
 import { IdleReassignService } from './services/idle-reassign.service';
 import { QueueDistributorService } from './services/queue-distributor.service';
 import { autoMigrateSchema } from './db/auto-migrate';
+import { repairLocalTimestamps } from './db/repair-timezone';
 
 // Validate environment and initialize database on startup
 validateEnv();
 await testConnection();
 await autoMigrateSchema();
+await repairLocalTimestamps();
 // Optional Redis/BullMQ webhook worker (WEBHOOK_QUEUE=redis)
 startWebhookWorker().catch((err) => console.error('❌ Webhook worker gagal start:', err?.message || err));
 

@@ -571,6 +571,17 @@
   }
 
   let conversationList = $state<ConversationItem[]>([]);
+  /** Latest list from the server (all unfinished chats + newest finished ones) */
+  let polledConversations: ConversationItem[] = [];
+  /** Older finished chats fetched with "Muat lebih banyak" */
+  let olderConversations: ConversationItem[] = [];
+  /** Real totals on the server: the list only holds a slice of the finished chats */
+  let conversationTotal = $state<number | null>(null);
+  let resolvedTotal = $state(0);
+  let isLoadingMore = $state(false);
+  /** Server-side search hits (finds chats that are not loaded in the list) */
+  let searchResults = $state<ConversationItem[]>([]);
+  let isSearching = $state(false);
   let messageList = $state<MessageItem[]>([]);
   /** Messages grouped per calendar day (keeps the original index for sender grouping). */
   const messageDays = $derived.by(() => {
@@ -721,7 +732,7 @@
 
   // Filter list based on selected tab, status filter, agent restrictions, and search
   const filteredConversations = $derived(
-    conversationList.filter((c) => {
+    (searchQuery.trim() ? mergeConversations(conversationList, searchResults) : conversationList).filter((c) => {
       // 1. Search Query
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
@@ -780,7 +791,66 @@
   }
 
   /** Apply a fresh conversation list (from our own load or the shared notification poll). */
-  function applyConversations(items: ConversationItem[]) {
+  /** Merge lists by id (first list wins), newest activity first */
+  function mergeConversations(primary: ConversationItem[], extra: ConversationItem[]): ConversationItem[] {
+    if (extra.length === 0) return primary;
+    const seen = new Set(primary.map((c) => c.id));
+    return [...primary, ...extra.filter((c) => !seen.has(c.id))].sort(
+      (a, b) => new Date(b.lastMessageAt || 0).getTime() - new Date(a.lastMessageAt || 0).getTime(),
+    );
+  }
+
+  const loadedResolved = $derived(conversationList.filter((c) => c.status === "RESOLVED").length);
+  const hasMoreConversations = $derived(loadedResolved < resolvedTotal);
+
+  /** Next page of older finished chats, kept across polls */
+  async function loadMoreConversations() {
+    if (isLoadingMore) return;
+    isLoadingMore = true;
+    try {
+      const res = await apiRequest<{ items: ConversationItem[]; totalResolved?: number }>(
+        `/conversations?inbox=1&limit=50&offset=${loadedResolved}`,
+      );
+      if (res.success && Array.isArray(res.items)) {
+        olderConversations = mergeConversations(res.items, olderConversations);
+        if (res.totalResolved !== undefined) resolvedTotal = Number(res.totalResolved);
+        applyConversations(polledConversations);
+      }
+    } finally {
+      isLoadingMore = false;
+    }
+  }
+
+  // Search the server too (debounced), so chats outside the loaded list can be found
+  let searchSeq = 0;
+  $effect(() => {
+    const q = searchQuery.trim();
+    const seq = ++searchSeq;
+    if (!q) {
+      searchResults = [];
+      isSearching = false;
+      return;
+    }
+    isSearching = true;
+    const t = setTimeout(async () => {
+      const res = await apiRequest<{ items: ConversationItem[] }>(
+        `/conversations?search=${encodeURIComponent(q)}&limit=100`,
+      );
+      if (seq !== searchSeq) return;
+      isSearching = false;
+      searchResults = res.success && Array.isArray(res.items) ? res.items : [];
+    }, 300);
+    return () => clearTimeout(t);
+  });
+
+  function applyConversations(polled: ConversationItem[], meta?: { total: number; totalResolved: number }) {
+    polledConversations = polled;
+    if (meta) {
+      conversationTotal = meta.total;
+      resolvedTotal = meta.totalResolved;
+    }
+    // The poll only carries the newest finished chats: keep older pages the user loaded
+    const items = mergeConversations(polled, olderConversations);
     // Shallow diffing to prevent unnecessary Svelte reactive DOM re-renders
     const isDifferent =
       conversationList.length !== items.length ||
@@ -798,7 +868,8 @@
     if (isDifferent) conversationList = items;
 
     // If a previously selected conversation no longer exists, reset selection
-    if (selectedConvId && !items.some((c) => c.id === selectedConvId)) {
+    // (one opened from search results is not in the list but still exists)
+    if (selectedConvId && !items.some((c) => c.id === selectedConvId) && !searchResults.some((c) => c.id === selectedConvId)) {
       selectedConvId = null;
       messageList = [];
       notificationStore.setActiveConversation(null);
@@ -810,10 +881,15 @@
       isLoading = true;
     }
     try {
-      const res = await apiRequest<{ items: ConversationItem[] }>(
-        "/conversations",
+      const res = await apiRequest<{ items: ConversationItem[]; total?: number; totalResolved?: number }>(
+        "/conversations?inbox=1",
       );
-      if (res && res.success && Array.isArray(res.items)) applyConversations(res.items);
+      if (res && res.success && Array.isArray(res.items)) {
+        applyConversations(res.items, {
+          total: Number(res.total ?? res.items.length),
+          totalResolved: Number(res.totalResolved ?? 0),
+        });
+      }
     } catch (err) {
       console.error("Failed to load conversations:", err);
     } finally {
@@ -1418,7 +1494,7 @@
     }, 4000);
 
     // The conversation list comes from the shared notification poll (one request for bell + Inbox)
-    const unsubscribe = notificationStore.subscribe((items) => applyConversations(items as ConversationItem[]));
+    const unsubscribe = notificationStore.subscribe((items, meta) => applyConversations(items as ConversationItem[], meta));
 
     return () => {
       clearInterval(refreshTimer);
@@ -1611,7 +1687,7 @@
               ? 'bg-white dark:bg-slate-800 text-emerald-600 dark:text-emerald-400 shadow-sm'
               : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'}"
           >
-            Semua ({conversationList.length})
+            Semua ({conversationTotal ?? conversationList.length})
           </button>
           <button
             onclick={() => (activeTab = "MINE")}
@@ -1681,7 +1757,7 @@
           <Shield
             class="w-6 h-6 mx-auto mb-2 text-slate-300 dark:text-slate-600"
           />
-          Tidak ada percakapan dengan filter ini.
+          {isSearching ? "Mencari…" : "Tidak ada percakapan dengan filter ini."}
         </div>
       {:else}
         {#each filteredConversations as conv}
@@ -1745,6 +1821,18 @@
             </div>
           </button>
         {/each}
+      {/if}
+      {#if hasMoreConversations && !searchQuery.trim() && conversationList.length > 0}
+        <div class="p-3 text-center">
+          <button
+            type="button"
+            onclick={loadMoreConversations}
+            disabled={isLoadingMore}
+            class="ui-btn-ghost w-full justify-center !py-2 text-xs"
+          >
+            {#if isLoadingMore}<Loader2 class="h-3.5 w-3.5 animate-spin" /> Memuat…{:else}Muat lebih banyak ({resolvedTotal - loadedResolved} chat selesai lagi){/if}
+          </button>
+        </div>
       {/if}
     </div>
   </div>
@@ -1867,18 +1955,23 @@
           {@const grouped = !newDay && !!prev && !prev.isInternalNote && !msg.isInternalNote && prev.senderType === msg.senderType && (prev.senderName || '') === (msg.senderName || '')}
 
           {#if msg.isInternalNote}
-            <!-- Internal note: only visible to the team -->
-            <div class="my-2 w-full max-w-xl self-center rounded-xl border border-dashed border-amber-300 bg-amber-50/90 px-4 py-3 dark:border-amber-700/60 dark:bg-amber-950/30">
-              <div class="mb-1 flex items-center gap-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300">
-                <Eye class="h-3.5 w-3.5" />
-                <span>Catatan internal</span>
-                {#if msg.senderName}<span class="font-normal text-amber-700/80 dark:text-amber-400/80">· {msg.senderName}</span>{/if}
-                <span class="ml-auto font-normal text-amber-700/70 dark:text-amber-400/70">{timeLabel(msg.createdAt)}</span>
+            <!-- Internal note: only visible to the team. Sits on the team's side like a reply, so it
+                 does not cut the conversation in two -->
+            <div id="msg-{msg.id}" class="flex justify-end {grouped ? '' : 'mt-2'}">
+              <div
+                class="max-w-[85%] rounded-2xl rounded-tr-md border border-dashed border-amber-300 bg-amber-50 px-3.5 pt-2 pb-1.5 text-sm leading-relaxed text-slate-800 sm:max-w-[70%] dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-slate-100"
+                title="Catatan internal: hanya terlihat oleh tim, tidak dikirim ke pelanggan"
+              >
+                <div class="mb-0.5 flex items-center gap-1 text-xs font-semibold text-amber-800 dark:text-amber-300">
+                  <Lock class="h-3 w-3" />
+                  <span>Catatan internal</span>
+                  {#if msg.senderName}<span class="font-normal text-amber-700/80 dark:text-amber-400/80">· {msg.senderName}</span>{/if}
+                </div>
+                <div class="break-words [overflow-wrap:anywhere]">
+                  {@html formatWhatsAppMarkdown(msg.body)}
+                </div>
+                <div class="mt-0.5 text-right text-[11px] text-amber-700/70 dark:text-amber-400/70">{timeLabel(msg.createdAt)}</div>
               </div>
-              <div class="text-sm leading-relaxed text-slate-800 dark:text-slate-200">
-                {@html formatWhatsAppMarkdown(msg.body)}
-              </div>
-              <p class="mt-1.5 text-[11px] text-amber-700/80 dark:text-amber-400/70">Hanya terlihat oleh tim, tidak dikirim ke pelanggan.</p>
             </div>
           {:else}
             {@const inbound = msg.senderType === "CONTACT"}
@@ -2589,12 +2682,14 @@
               </div>
             {/if}
             {#if msg.isInternalNote}
-              <div class="my-2 rounded-xl border border-dashed border-amber-300 bg-amber-50/90 px-3.5 py-2.5 text-sm dark:border-amber-700/60 dark:bg-amber-950/30">
-                <div class="mb-0.5 flex items-center gap-1.5 text-xs font-semibold text-amber-800 dark:text-amber-300">
-                  <Eye class="h-3.5 w-3.5" /> Catatan internal{#if msg.senderName}<span class="font-normal">· {msg.senderName}</span>{/if}
-                  <span class="ml-auto font-normal">{timeLabel(msg.createdAt)}</span>
+              <div class="mt-1.5 flex justify-end">
+                <div class="max-w-[85%] rounded-2xl border border-dashed border-amber-300 bg-amber-50 px-3.5 pt-2 pb-1.5 text-sm leading-relaxed text-slate-800 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-slate-100">
+                  <div class="mb-0.5 flex items-center gap-1 text-xs font-semibold text-amber-800 dark:text-amber-300">
+                    <Lock class="h-3 w-3" /> Catatan internal{#if msg.senderName}<span class="font-normal">· {msg.senderName}</span>{/if}
+                  </div>
+                  <div class="break-words [overflow-wrap:anywhere]">{@html formatWhatsAppMarkdown(msg.body)}</div>
+                  <div class="mt-0.5 text-right text-[11px] text-amber-700/70 dark:text-amber-400/70">{timeLabel(msg.createdAt)}</div>
                 </div>
-                <div class="text-slate-800 dark:text-slate-200">{@html formatWhatsAppMarkdown(msg.body)}</div>
               </div>
             {:else}
               {@const inbound = msg.senderType === "CONTACT"}
