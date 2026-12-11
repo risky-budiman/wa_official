@@ -114,6 +114,22 @@ export const conversationRoutes = new Elysia({ prefix: '/conversations' })
     }
   })
 
+  // ─── GET /conversations/:id/bot-status — will the auto-reply answer here, and if not, why ──
+  .get('/:id/bot-status', async ({ user, params, set }) => {
+    if (!user) {
+      set.status = 401;
+      return { success: false, error: 'Unauthorized' };
+    }
+    try {
+      await ConversationService.getById(user, params.id); // access check
+    } catch (err: any) {
+      set.status = 403;
+      return { success: false, error: err.message };
+    }
+    const data = await ChatbotService.explainBotStatus(user.orgId, params.id);
+    return { success: true, data };
+  })
+
   // ─── GET /conversations/:id/history — the contact's earlier sessions ──
   .get('/:id/history', async ({ user, params, set }) => {
     if (!user) {

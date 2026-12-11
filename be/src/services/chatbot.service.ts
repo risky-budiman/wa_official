@@ -122,6 +122,76 @@ export class ChatbotService {
     return true;
   }
 
+  /**
+   * Why would the bot stay quiet on this chat right now? Mirrors the checks in the webhook and
+   * processInbound, in the same order, so the inbox can tell admins the real reason.
+   */
+  static async explainBotStatus(orgId: string, convId: string): Promise<{ willReply: boolean; reason: string; hint?: string }> {
+    const [org] = await db
+      .select({
+        operatingHours: organizations.operatingHours,
+        aiAgentConfig: organizations.aiAgentConfig,
+        chatbotConfig: organizations.chatbotConfig,
+      })
+      .from(organizations)
+      .where(eq(organizations.id, orgId))
+      .limit(1);
+    if (!org) return { willReply: false, reason: 'Organisasi tidak ditemukan.' };
+    const ai = parseJson<AiAgentConfig>(org.aiAgentConfig);
+    const chatbot = parseJson<ChatbotConfig>(org.chatbotConfig);
+    const hours = parseJson<OperatingHoursConfig>(org.operatingHours);
+    const settings = normalizeBotSettings(ai, chatbot);
+
+    if (!settings.enabled) {
+      return { willReply: false, reason: 'Balasan otomatis (AI) sedang nonaktif.', hint: 'Aktifkan asisten AI di halaman Pengaturan.' };
+    }
+    if (ai?.triggerMode === 'OUT_OF_HOURS' && hours?.enabled && !AiAgentService.isOutOfOperatingHours(hours)) {
+      return {
+        willReply: false,
+        reason: 'AI diatur hanya membalas di luar jam kerja, dan sekarang masih jam kerja.',
+        hint: 'Pilih "Selalu Aktif 24 Jam" di halaman Pengaturan bila AI harus selalu membalas.',
+      };
+    }
+
+    const [conv] = await db
+      .select({ assignedUserId: conversations.assignedUserId, status: conversations.status, contactId: conversations.contactId })
+      .from(conversations)
+      .where(and(eq(conversations.id, convId), eq(conversations.organizationId, orgId)))
+      .limit(1);
+    if (!conv) return { willReply: false, reason: 'Percakapan tidak ditemukan.' };
+    if (conv.status === 'RESOLVED') {
+      return { willReply: false, reason: 'Percakapan sudah selesai.', hint: 'Pesan baru dari pelanggan membuka sesi baru yang dijawab AI.' };
+    }
+    if (conv.assignedUserId) {
+      return {
+        willReply: false,
+        reason: 'Chat ini sudah dipegang agen, jadi AI diam dan agen yang membalas.',
+        hint: 'Lepas penugasan (kembalikan ke antrean) atau selesaikan chat agar AI menjawab lagi.',
+      };
+    }
+    if (conv.status === 'PENDING') {
+      return { willReply: false, reason: 'Pelanggan sudah meminta bicara dengan agen; AI menunggu agen mengambil chat.' };
+    }
+    const quiet = humanQuietHours(chatbot);
+    if (await this.humanRepliedRecently(orgId, conv.contactId, { convId, quietHours: quiet })) {
+      return {
+        willReply: false,
+        reason:
+          quiet > 0
+            ? `Agen membalas kontak ini dalam ${quiet} jam terakhir, jadi AI memberi kesempatan agen melanjutkan.`
+            : 'Agen sudah membalas di percakapan ini, jadi AI tidak ikut menjawab.',
+        hint: 'Atur "Setelah agen membalas → Asisten diam selama" di Pengaturan → Chatbot, atau tes dari nomor yang belum pernah dibalas agen.',
+      };
+    }
+    if (settings.fallback === 'NONE' && settings.rules.length === 0 && !settings.greetingText) {
+      return { willReply: false, reason: 'Mode balasan diatur "Tidak membalas" dan tidak ada menu kata kunci.' };
+    }
+    if (settings.fallback === 'NONE') {
+      return { willReply: true, reason: 'AI hanya membalas pesan yang cocok dengan menu kata kunci.' };
+    }
+    return { willReply: true, reason: 'AI akan membalas pesan teks berikutnya dari pelanggan ini.' };
+  }
+
   static async processInbound(params: {
     orgId: string;
     convId: string;

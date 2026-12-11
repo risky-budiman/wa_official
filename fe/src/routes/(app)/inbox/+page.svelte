@@ -505,6 +505,20 @@
 
   let conversationList = $state<ConversationItem[]>([]);
   let messageList = $state<MessageItem[]>([]);
+  /** Messages grouped per calendar day (keeps the original index for sender grouping). */
+  const messageDays = $derived.by(() => {
+    const days: { key: string; label: string; items: { msg: MessageItem; i: number }[] }[] = [];
+    messageList.forEach((msg, i) => {
+      const key = dayKey(msg.createdAt);
+      let day = days[days.length - 1];
+      if (!day || day.key !== key) {
+        day = { key, label: dayLabel(msg.createdAt), items: [] };
+        days.push(day);
+      }
+      day.items.push({ msg, i });
+    });
+    return days;
+  });
   let availableAgents = $state<UserOption[]>([]);
   // Pengaturan → Distribusi Chat (what agents may do themselves)
   let assignmentRules = $state({ mode: "AUTO", agentCanTakeUnassigned: true, agentCanTransfer: false, idleReassignMinutes: 0 });
@@ -618,6 +632,25 @@
   const selectedConv = $derived(
     conversationList.find((c) => c.id === selectedConvId) || null,
   );
+
+  // Why the auto-reply is (not) answering the open chat — shown to admins/supervisors only
+  let botStatus = $state<{ willReply: boolean; reason: string; hint?: string } | null>(null);
+  const botStatusKey = $derived(
+    selectedConv && !isAgent
+      ? `${selectedConv.id}|${selectedConv.assignedUser?.id ?? ""}|${selectedConv.status}|${selectedConv.lastMessageAt ?? ""}`
+      : "",
+  );
+  $effect(() => {
+    const key = botStatusKey;
+    botStatus = null;
+    if (!key) return;
+    const convId = key.split("|")[0];
+    apiRequest<{ willReply: boolean; reason: string; hint?: string }>(`/conversations/${convId}/bot-status`)
+      .then((res) => {
+        if (botStatusKey === key && res.success && res.data) botStatus = res.data;
+      })
+      .catch(() => {});
+  });
 
   // Filter list based on selected tab, status filter, agent restrictions, and search
   const filteredConversations = $derived(
@@ -1725,18 +1758,19 @@
         class="chat-canvas flex-1 overflow-y-auto px-3 py-5 sm:px-6"
       >
         <div class="mx-auto flex max-w-3xl flex-col gap-1.5">
-        {#each messageList as msg, i}
+        {#each messageDays as day}
+          <!-- One block per day: its sticky label only sticks while that day is on screen,
+               so "Kemarin" and "Hari ini" never pile up on top of each other -->
+          <section class="flex flex-col gap-1.5">
+            <div class="pointer-events-none sticky top-0 z-10 flex justify-center py-2">
+              <span class="rounded-full bg-white px-3 py-1 text-[11px] font-medium text-slate-500 shadow-sm ring-1 ring-slate-200/80 dark:bg-slate-800 dark:text-slate-300 dark:ring-slate-700">
+                {day.label}
+              </span>
+            </div>
+        {#each day.items as { msg, i }}
           {@const prev = i > 0 ? messageList[i - 1] : null}
           {@const newDay = !prev || dayKey(prev.createdAt) !== dayKey(msg.createdAt)}
           {@const grouped = !newDay && !!prev && !prev.isInternalNote && !msg.isInternalNote && prev.senderType === msg.senderType && (prev.senderName || '') === (msg.senderName || '')}
-
-          {#if newDay}
-            <div class="sticky top-0 z-10 my-3 flex justify-center">
-              <span class="rounded-full bg-white/90 px-3 py-1 text-[11px] font-medium text-slate-500 shadow-sm ring-1 ring-slate-200/80 backdrop-blur dark:bg-slate-800/90 dark:text-slate-300 dark:ring-slate-700">
-                {dayLabel(msg.createdAt)}
-              </span>
-            </div>
-          {/if}
 
           {#if msg.isInternalNote}
             <!-- Internal note: only visible to the team -->
@@ -1802,6 +1836,8 @@
             </div>
           {/if}
         {/each}
+          </section>
+        {/each}
         </div>
       </div>
 
@@ -1827,6 +1863,16 @@
       >
         {#if sendError}
           <Alert tone="error" message={sendError} ondismiss={() => (sendError = null)} />
+        {/if}
+        {#if botStatus && !botStatus.willReply && selectedConv.status !== "RESOLVED"}
+          <div class="flex items-start gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-600 ring-1 ring-inset ring-slate-200 dark:bg-slate-800/60 dark:text-slate-300 dark:ring-slate-700">
+            <Bot class="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-400" />
+            <p>
+              <span class="font-medium text-slate-700 dark:text-slate-200">AI tidak membalas chat ini:</span>
+              {botStatus.reason}
+              {#if botStatus.hint}<span class="text-slate-500 dark:text-slate-400"> {botStatus.hint}</span>{/if}
+            </p>
+          </div>
         {/if}
         {#if selectedConv.status === "RESOLVED"}
           <div class="flex items-center gap-3 rounded-xl bg-slate-50 px-4 py-3 text-sm ring-1 ring-inset ring-slate-200 dark:bg-slate-800/60 dark:ring-slate-700">
