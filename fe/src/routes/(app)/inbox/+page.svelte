@@ -1459,7 +1459,8 @@
     };
     const replaceTemp = (real: MessageItem) => {
       const idx = messageList.findIndex((m) => m.id === tempId);
-      if (idx >= 0) messageList[idx] = real;
+      // Keep the sender's name the optimistic bubble already showed if the server copy lacks it
+      if (idx >= 0) messageList[idx] = { ...real, senderName: real.senderName ?? messageList[idx].senderName };
       else if (!messageList.some((m) => m.id === real.id)) messageList.push(real);
     };
 

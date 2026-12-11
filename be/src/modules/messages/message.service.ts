@@ -352,8 +352,11 @@ export class MessageService {
       wamId,
       conversationId: conv.id,
       direction: 'OUTBOUND',
-      senderType: user.role,
+      // Same as stored and as the thread returns it: the browser swaps its optimistic bubble for this
+      // copy, and without the name the bubble fell back to "Customer Service" until the next refresh
+      senderType,
       senderId: user.id,
+      senderName: await this.senderName(user.id),
       messageType,
       body: storedBody,
       mediaUrl: body.mediaUrl,
@@ -363,6 +366,12 @@ export class MessageService {
       createdAt: new Date(),
       replyTo: messageType === 'template' ? null : replyTo,
     };
+  }
+
+  /** Display name of a team member, as the thread shows it next to their messages */
+  static async senderName(userId: string): Promise<string | null> {
+    const [row] = await db.select({ fullName: users.fullName }).from(users).where(eq(users.id, userId)).limit(1);
+    return row?.fullName ?? null;
   }
 
   /**
@@ -401,9 +410,14 @@ export class MessageService {
     return {
       id: messageId,
       conversationId: conv.id,
+      direction: 'OUTBOUND',
+      senderType,
+      senderId: user.id,
+      senderName: await this.senderName(user.id),
+      messageType: 'text',
       body: body.body,
-      senderType: user.role,
       isInternalNote: true,
+      status: 'SENT',
       createdAt,
     };
   }
