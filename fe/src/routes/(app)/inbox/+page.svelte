@@ -831,8 +831,23 @@
     );
   }
 
+  /** Unfinished chats in the current tab — all of them are loaded, so this count is exact */
+  const activeCountInView = $derived(
+    conversationList.filter((c) => {
+      if (c.status === "RESOLVED") return false;
+      const mine = c.assignedUser?.id === authStore.user?.id || c.participants?.some((p) => p.id === authStore.user?.id);
+      if (authStore.role === "AGENT" || activeTab === "MINE") return !!mine;
+      if (activeTab === "UNASSIGNED") return c.status === "UNASSIGNED" || !c.assignedUser;
+      return true;
+    }).length,
+  );
+
   const loadedResolved = $derived(conversationList.filter((c) => c.status === "RESOLVED").length);
-  const hasMoreConversations = $derived(loadedResolved < resolvedTotal);
+  // "Muat lebih banyak" fetches older FINISHED chats only: pointless under "Aktif" or the queue,
+  // where every unfinished chat is already loaded
+  const hasMoreConversations = $derived(
+    loadedResolved < resolvedTotal && statusFilter !== "OPEN" && activeTab !== "UNASSIGNED",
+  );
 
   /** Next page of older finished chats, kept across polls */
   async function loadMoreConversations() {
@@ -1799,7 +1814,7 @@
             : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'}"
         >
           <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-          Aktif
+          Aktif <span class="tabular-nums opacity-70">{activeCountInView}</span>
         </button>
         <button
           onclick={() => (statusFilter = "RESOLVED")}
@@ -1809,7 +1824,7 @@
             : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-300'}"
         >
           <CheckCircle2 class="w-3 h-3" />
-          Selesai
+          Selesai{#if activeTab === "ALL" && authStore.role !== "AGENT"} <span class="tabular-nums opacity-70">{resolvedTotal}</span>{/if}
         </button>
       </div>
     </div>
