@@ -14,6 +14,15 @@ import { MetaApiService } from '../../services/meta-api.service';
 import type { TemplateCategory, TemplateStatus } from '../../db/schema/message-templates';
 import { getActivePhone } from '../../services/phone-number.service';
 import { orgMetaToken, platformPhoneNumberId, platformWabaId } from '../../services/meta-credentials';
+import {
+  MEDIA_HEADER_FORMATS,
+  TemplateError,
+  assertEditableHere,
+  buildMetaComponents,
+  isLocalDraft,
+  mapMetaStatus,
+} from '../../services/template-builder';
+import { downloadMetaSample, readUploadedSample, uploadSampleToMeta } from '../../services/template-media';
 
 /** Thrown when a template cannot be deleted because an active broadcast still uses it. */
 export class TemplateInUseError extends Error {
@@ -72,9 +81,26 @@ export class TemplateService {
 
     try {
       const apiVersion = env.META_API_VERSION || 'v20.0';
-      const url = `https://graph.facebook.com/${apiVersion}/${activeWabaId}/message_templates?limit=100&access_token=${activeToken}`;
-      const res = await fetch(url);
-      const data = await res.json();
+      const base = `https://graph.facebook.com/${apiVersion}/${activeWabaId}/message_templates?limit=100`;
+      // Read every page: templates missing from this list are removed locally below
+      const data: any = { data: [] };
+      let after = '';
+      for (let page = 0; ; page++) {
+        if (page >= 100) throw new Error('Daftar template di Meta terlalu panjang untuk disinkronkan.');
+        const res = await fetch(after ? `${base}&after=${encodeURIComponent(after)}` : base, {
+          headers: { Authorization: `Bearer ${activeToken}` },
+          signal: AbortSignal.timeout(30_000),
+        });
+        const part: any = await res.json();
+        if (part?.error) {
+          data.error = part.error;
+          break;
+        }
+        if (!Array.isArray(part?.data)) throw new Error('Jawaban Meta tidak lengkap. Coba sinkronkan lagi.');
+        data.data.push(...part.data);
+        after = part.paging?.next ? part.paging?.cursors?.after || '' : '';
+        if (!after) break;
+      }
 
       if (data?.error) {
         console.error('Meta Template Sync Error:', data.error);
@@ -100,13 +126,6 @@ export class TemplateService {
             )
             .limit(1);
 
-          const statusMap: Record<string, TemplateStatus> = {
-            APPROVED: 'APPROVED',
-            PENDING: 'PENDING',
-            REJECTED: 'REJECTED',
-            PAUSED: 'PAUSED',
-          };
-
           if (existing.length > 0) {
             await db
               .update(messageTemplates)
@@ -114,7 +133,7 @@ export class TemplateService {
                 metaTemplateId: metaTpl.id,
                 category: (metaTpl.category as TemplateCategory) || existing[0].category,
                 language: metaTpl.language || existing[0].language,
-                status: statusMap[metaTpl.status] || existing[0].status,
+                status: mapMetaStatus(metaTpl.status),
                 components: metaTpl.components || existing[0].components,
               })
               .where(eq(messageTemplates.id, existing[0].id));
@@ -125,7 +144,7 @@ export class TemplateService {
               name: metaTpl.name,
               category: (metaTpl.category as TemplateCategory) || 'UTILITY',
               language: metaTpl.language || 'id',
-              status: statusMap[metaTpl.status] || 'APPROVED',
+              status: mapMetaStatus(metaTpl.status),
               components: metaTpl.components || [],
               metaTemplateId: metaTpl.id,
             });
@@ -134,12 +153,24 @@ export class TemplateService {
 
         // 2. Prune / Delete local templates that were removed on Meta
         const currentLocal = await db
-          .select({ id: messageTemplates.id, name: messageTemplates.name })
+          .select({
+            id: messageTemplates.id,
+            name: messageTemplates.name,
+            metaTemplateId: messageTemplates.metaTemplateId,
+            status: messageTemplates.status,
+          })
           .from(messageTemplates)
           .where(eq(messageTemplates.organizationId, orgId));
 
         for (const localTpl of currentLocal) {
           if (!activeMetaNames.has(localTpl.name)) {
+            // Never reached Meta: keep it as a draft, but it must not look approved
+            if (isLocalDraft(localTpl.metaTemplateId)) {
+              if (localTpl.status !== 'PENDING') {
+                await db.update(messageTemplates).set({ status: 'PENDING' }).where(eq(messageTemplates.id, localTpl.id));
+              }
+              continue;
+            }
             console.log(`🗑️ Menghapus template lokal "${localTpl.name}" karena sudah dihapus di Meta.`);
             try {
               await db
@@ -166,54 +197,87 @@ export class TemplateService {
     }
   }
 
-  static formatMetaComponents(components: Record<string, any>[]): Record<string, any>[] {
-    return components.map((comp) => {
-      const formatted = { ...comp };
-      const text = typeof comp.text === 'string' ? comp.text : '';
+  /** Credentials to manage templates at Meta; throws when the organization has none. */
+  private static async metaAccess(orgId: string): Promise<{ token: string; wabaId: string }> {
+    const [org] = await db
+      .select({ wabaId: organizations.wabaId, accessToken: organizations.accessToken })
+      .from(organizations)
+      .where(eq(organizations.id, orgId))
+      .limit(1);
 
-      // Find all {{1}}, {{2}}, etc. variables
-      const matches = Array.from(text.matchAll(/\{\{(\d+)\}\}/g));
-      if (matches.length > 0) {
-        // Find unique variable indices sorted numerically
-        const indices = Array.from(new Set(matches.map((m) => parseInt(m[1], 10)))).sort((a, b) => a - b);
-        const sampleValues = indices.map((idx) => {
-          if (idx === 1) return 'Budi Santoso';
-          if (idx === 2) return 'ORD-9821';
-          if (idx === 3) return '250.000';
-          if (idx === 4) return '1 September 2026';
-          return `Contoh_${idx}`;
-        });
+    const token = orgMetaToken(org?.accessToken);
+    let wabaId = org?.wabaId && org.wabaId.length > 8 ? org.wabaId : platformWabaId();
+    if (token && !wabaId && platformPhoneNumberId()) {
+      wabaId = (await MetaApiService.fetchWabaIdFromPhoneNumberId(platformPhoneNumberId(), token).catch(() => null)) || '';
+    }
+    if (!token || !wabaId) {
+      throw new TemplateError('WhatsApp Business belum terhubung. Hubungkan dulu di Pengaturan, lalu ajukan template lagi.');
+    }
+    return { token, wabaId };
+  }
 
-        if (comp.type === 'BODY' && !comp.example) {
-          formatted.example = {
-            body_text: [sampleValues],
-          };
-        } else if (comp.type === 'HEADER' && comp.format === 'TEXT' && !comp.example) {
-          formatted.example = {
-            header_text: sampleValues,
-          };
-        }
-      }
+  /** Call Meta; any failure is thrown so a template is never stored as if Meta had accepted it. */
+  private static async metaCall(path: string, token: string, body?: Record<string, unknown>): Promise<any> {
+    let res: Response;
+    let data: any;
+    try {
+      res = await fetch(`https://graph.facebook.com/${env.META_API_VERSION}/${path}`, {
+        method: body ? 'POST' : 'GET',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: AbortSignal.timeout(30_000),
+      });
+      data = await res.json();
+    } catch (err: any) {
+      console.warn('Meta template request failed:', err?.message || err);
+      throw new TemplateError('Meta tidak merespons. Klik "Sinkronkan dari Meta" untuk melihat status terakhir sebelum mencoba lagi.');
+    }
+    if (!res.ok || data?.error) {
+      const e = data?.error || {};
+      console.warn('Meta template error:', e);
+      const detail = [e.error_user_title, e.error_user_msg].filter(Boolean).join(': ') || e.message || `HTTP ${res.status}`;
+      throw new TemplateError(`Ditolak Meta: ${detail}`);
+    }
+    return data;
+  }
 
-      // Handle BUTTONS component
-      if (comp.type === 'BUTTONS' && Array.isArray(comp.buttons)) {
-        formatted.buttons = comp.buttons.map((btn: any) => {
-          const formattedBtn = { ...btn };
-          if (btn.type === 'URL') {
-            if (btn.url && btn.url.includes('{{1}}') && !btn.example) {
-              formattedBtn.example = ['https://example.com/item/INV-001'];
-            }
-          } else if (btn.type === 'COPY_CODE') {
-            if (!btn.example) {
-              formattedBtn.example = 'PROMO2026';
-            }
-          }
-          return formattedBtn;
-        });
-      }
+  /** The template as Meta stores it now (OTP text, sample files and status are filled in by Meta). */
+  private static async fetchLive(metaId: string, token: string) {
+    return await TemplateService.metaCall(`${metaId}?fields=status,category,language,components`, token);
+  }
 
-      return formatted;
-    });
+  /** Upload the sample file of a media header. Without a new file, reuse the one already at Meta. */
+  private static async withHeaderHandle(components: any[], token: string, live?: any[]) {
+    return await Promise.all(
+      components.map(async (c) => {
+        if (c.type !== 'HEADER' || !MEDIA_HEADER_FORMATS.includes(c.format)) return c;
+        const current = live?.find((l: any) => l.type === 'HEADER' && l.format === c.format)?.example?.header_handle?.[0];
+        if (!c.mediaUrl && !current) throw new TemplateError('Pilih file contoh untuk header terlebih dahulu.');
+        const file = c.mediaUrl ? await readUploadedSample(c.mediaUrl, c.format) : await downloadMetaSample(current, c.format);
+        return { type: 'HEADER', format: c.format, example: { header_handle: [await uploadSampleToMeta(file, token)] } };
+      })
+    );
+  }
+
+  /** Send a new template to Meta and return the columns to store. */
+  private static async submitNew(
+    orgId: string,
+    tpl: { name: string; category: TemplateCategory; language: string; components: any[] }
+  ) {
+    const built = buildMetaComponents(tpl.category, tpl.components);
+    const { token, wabaId } = await TemplateService.metaAccess(orgId);
+    const components = await TemplateService.withHeaderHandle(built, token);
+    const created = await TemplateService.metaCall(`${wabaId}/message_templates`, token, { ...tpl, components });
+    if (!created?.id) throw new TemplateError('Meta tidak mengembalikan ID template. Klik "Sinkronkan dari Meta" untuk memeriksa.');
+    const live = await TemplateService.fetchLive(created.id, token).catch(() => null);
+    return {
+      metaTemplateId: String(created.id),
+      status: mapMetaStatus(live?.status || created.status),
+      // Meta may move a template to another category
+      category: ((live?.category || created.category || tpl.category) as TemplateCategory),
+      language: tpl.language,
+      components: (live?.components || components) as Record<string, unknown>[],
+    };
   }
 
   static async create(orgId: string, body: {
@@ -222,86 +286,25 @@ export class TemplateService {
     language?: string;
     components: Record<string, unknown>[];
   }) {
-    const id = nanoid();
     // Meta requires template names to be lowercase alphanumeric + underscores only
-    const formattedName = body.name.toLowerCase().trim().replace(/[^a-z0-9_]/g, '_').replace(/_+/g, '_');
+    const name = body.name.toLowerCase().trim().replace(/[^a-z0-9_]/g, '_').replace(/_+/g, '_');
 
-    const [org] = await db
-      .select({
-        wabaId: organizations.wabaId,
-        accessToken: organizations.accessToken,
-      })
-      .from(organizations)
-      .where(eq(organizations.id, orgId))
+    const [duplicate] = await db
+      .select({ id: messageTemplates.id })
+      .from(messageTemplates)
+      .where(and(eq(messageTemplates.organizationId, orgId), eq(messageTemplates.name, name)))
       .limit(1);
+    if (duplicate) throw new TemplateError(`Nama "${name}" sudah dipakai. Ubah template itu atau pakai nama lain.`);
 
-    const activeToken = org?.accessToken && !org.accessToken.startsWith('EAAGm0PX4ZCBO')
-      ? org.accessToken
-      : orgMetaToken(null);
-
-    let activeWabaId = org?.wabaId && org.wabaId.length > 8
-      ? org.wabaId
-      : platformWabaId();
-
-    // Fallback: Resolve WABA ID from Phone Number ID if token is available
-    if (activeToken && !activeWabaId && platformPhoneNumberId()) {
-      try {
-        const resolvedWaba = await MetaApiService.fetchWabaIdFromPhoneNumberId(platformPhoneNumberId(), activeToken);
-        if (resolvedWaba) {
-          activeWabaId = resolvedWaba;
-        }
-      } catch (_) {}
-    }
-
-    let metaTemplateId: string | null = null;
-    let templateStatus: TemplateStatus = 'APPROVED';
-
-    const formattedComponents = TemplateService.formatMetaComponents(body.components);
-
-    // Submit live to Meta Graph API if authentic token exists
-    if (activeWabaId && activeToken && !activeToken.startsWith('EAAGm0PX4ZCBO')) {
-      try {
-        const metaRes = await fetch(`https://graph.facebook.com/v20.0/${activeWabaId}/message_templates`, {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${activeToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            name: formattedName,
-            category: body.category,
-            language: body.language || 'id',
-            components: formattedComponents,
-          }),
-        });
-        const metaData = await metaRes.json();
-        console.log('📡 Meta template create response:', metaData);
-        if (metaData?.id) {
-          metaTemplateId = metaData.id;
-          templateStatus = metaData.status || 'PENDING';
-        } else if (metaData?.error) {
-          throw new Error(`Meta API Error: ${metaData.error.message}`);
-        }
-      } catch (err: any) {
-        console.warn('Meta template submit notice:', err.message);
-        if (err.message?.startsWith('Meta API Error:')) {
-          throw err;
-        }
-      }
-    }
-
-    await db.insert(messageTemplates).values({
-      id,
-      organizationId: orgId,
-      name: formattedName,
+    const stored = await TemplateService.submitNew(orgId, {
+      name,
       category: body.category,
       language: body.language || 'id',
-      status: templateStatus,
-      components: formattedComponents,
-      metaTemplateId: metaTemplateId || `meta_${nanoid(8)}`,
+      components: body.components,
     });
-
-    return { id, name: formattedName, status: templateStatus, metaTemplateId };
+    const id = nanoid();
+    await db.insert(messageTemplates).values({ id, organizationId: orgId, name, ...stored });
+    return { id, name, status: stored.status, metaTemplateId: stored.metaTemplateId };
   }
 
   static async update(orgId: string, id: string, body: {
@@ -309,77 +312,70 @@ export class TemplateService {
     language?: string;
     components: Record<string, unknown>[];
   }) {
-    const [existing] = await db
-      .select()
-      .from(messageTemplates)
-      .where(
-        and(
-          eq(messageTemplates.id, id),
-          eq(messageTemplates.organizationId, orgId)
-        )
-      )
-      .limit(1);
+    const where = and(eq(messageTemplates.id, id), eq(messageTemplates.organizationId, orgId));
+    const [existing] = await db.select().from(messageTemplates).where(where).limit(1);
+    if (!existing) throw new TemplateError('Template tidak ditemukan');
 
-    if (!existing) {
-      throw new Error('Template tidak ditemukan');
+    // Draft that never reached Meta → submit it as a new template
+    if (isLocalDraft(existing.metaTemplateId)) {
+      const stored = await TemplateService.submitNew(orgId, {
+        name: existing.name,
+        category: body.category || existing.category,
+        language: body.language || existing.language,
+        components: body.components,
+      });
+      await db.update(messageTemplates).set(stored).where(where);
+      return { id, success: true, status: stored.status };
     }
 
-    const [org] = await db
-      .select({
-        wabaId: organizations.wabaId,
-        accessToken: organizations.accessToken,
-      })
-      .from(organizations)
-      .where(eq(organizations.id, orgId))
+    if (body.language && body.language !== existing.language) {
+      throw new TemplateError('Bahasa template tidak bisa diubah. Buat template baru untuk bahasa lain.');
+    }
+    const [activeCampaign] = await db
+      .select({ name: broadcastCampaigns.name })
+      .from(broadcastCampaigns)
+      .where(and(eq(broadcastCampaigns.templateId, id), inArray(broadcastCampaigns.status, ['SCHEDULED', 'PROCESSING'])))
       .limit(1);
-
-    const activeToken = org?.accessToken && !org.accessToken.startsWith('EAAGm0PX4ZCBO')
-      ? org.accessToken
-      : orgMetaToken(null);
-
-    let templateStatus: TemplateStatus = existing.status || 'APPROVED';
-    const formattedComponents = TemplateService.formatMetaComponents(body.components);
-
-    // If connected to live Meta Graph API and has valid metaTemplateId
-    if (activeToken && !activeToken.startsWith('EAAGm0PX4ZCBO') && existing.metaTemplateId && !existing.metaTemplateId.startsWith('meta_')) {
-      try {
-        const metaRes = await fetch(`https://graph.facebook.com/v20.0/${existing.metaTemplateId}`, {
-          method: 'POST',
-          headers: {
-            'Authorization': `Bearer ${activeToken}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            components: formattedComponents,
-          }),
-        });
-        const metaData = await metaRes.json();
-        if (metaData?.success) {
-          templateStatus = 'PENDING';
-        } else if (metaData?.error) {
-          console.warn('Meta template update warning:', metaData.error);
-        }
-      } catch (err) {
-        console.warn('Meta template update notice:', err);
-      }
+    if (activeCampaign) {
+      throw new TemplateError(`Template sedang dipakai broadcast "${activeCampaign.name}". Tunggu sampai selesai, lalu ubah lagi.`);
     }
 
+    const { token } = await TemplateService.metaAccess(orgId);
+    const metaId = existing.metaTemplateId as string;
+    const live = await TemplateService.fetchLive(metaId, token);
+    const liveStatus = mapMetaStatus(live.status);
+    const liveCategory = (live.category || existing.category) as TemplateCategory;
+    const category = body.category || liveCategory;
+    if (liveStatus === 'PENDING') {
+      throw new TemplateError('Template masih ditinjau Meta. Template bisa diubah setelah disetujui atau ditolak.');
+    }
+    if (category !== liveCategory && liveStatus === 'APPROVED') {
+      throw new TemplateError('Kategori template yang sudah disetujui tidak bisa diubah. Buat template baru.');
+    }
+    assertEditableHere(liveCategory, live.components);
+
+    const components = await TemplateService.withHeaderHandle(
+      buildMetaComponents(category, body.components),
+      token,
+      live.components
+    );
+    await TemplateService.metaCall(metaId, token, {
+      components,
+      ...(category !== liveCategory ? { category } : {}),
+    });
+
+    const saved = await TemplateService.fetchLive(metaId, token).catch(() => null);
+    const status = saved ? mapMetaStatus(saved.status) : 'PENDING';
     await db
       .update(messageTemplates)
       .set({
-        category: body.category || existing.category,
-        language: body.language || existing.language,
-        components: formattedComponents,
-        status: templateStatus,
+        category: (saved?.category as TemplateCategory) || category,
+        components: saved?.components || components,
+        status,
       })
-      .where(
-        and(
-          eq(messageTemplates.id, id),
-          eq(messageTemplates.organizationId, orgId)
-        )
-      );
+      .where(where);
 
-    return { id, success: true, status: templateStatus };
+    return { id, success: true, status };
   }
 
   static async seedSamples(orgId: string) {
@@ -475,7 +471,7 @@ export class TemplateService {
           name: sample.name,
           category: sample.category,
           language: sample.language,
-          status: 'APPROVED',
+          status: 'PENDING', // draft until it is submitted to Meta
           components: sample.components,
           metaTemplateId: `meta_sample_${nanoid(6)}`,
         });
@@ -549,7 +545,9 @@ export class TemplateService {
         } catch (_) {}
       }
 
-      if (activeWabaId && activeToken && !activeToken.startsWith('EAAGm0PX4ZCBO')) {
+      // A draft is not at Meta; deleting by name there could remove someone else's template
+      if (activeWabaId && activeToken && !isLocalDraft(existing.metaTemplateId)) {
+        let metaRes: any;
         try {
           const apiVersion = env.META_API_VERSION || 'v20.0';
           let deleteUrl = `https://graph.facebook.com/${apiVersion}/${activeWabaId}/message_templates?name=${encodeURIComponent(existing.name)}`;
@@ -564,10 +562,16 @@ export class TemplateService {
               'Authorization': `Bearer ${activeToken}`,
             },
           });
-          const metaRes = await res.json();
+          metaRes = await res.json();
           console.log(`📡 Respon hapus template Meta:`, metaRes);
         } catch (err: any) {
           console.warn('⚠️ Gagal menghapus template di Meta:', err.message);
+          throw new TemplateError('Meta tidak merespons, template belum dihapus. Coba lagi beberapa saat.');
+        }
+        const metaError = metaRes?.error;
+        const reason = metaError ? metaError.error_user_msg || metaError.message || 'Meta menolak permintaan' : '';
+        if (metaError && !/not found|does ?n[o']t exist|wasn't found/i.test(`${metaError.message} ${reason}`)) {
+          throw new TemplateError(`Template belum dihapus, ditolak Meta: ${reason}`);
         }
       }
 
@@ -633,7 +637,7 @@ export const templateRoutes = new Elysia({ prefix: '/templates' })
     const items = await TemplateService.list(user.orgId);
     return {
       success: true,
-      message: `Berhasil menambahkan ${result.count} contoh template WhatsApp siap pakai!`,
+      message: `Berhasil menambahkan ${result.count} contoh template sebagai draf. Buka template lalu ajukan ke Meta sebelum dipakai.`,
       count: result.count,
       items,
     };
@@ -657,8 +661,13 @@ export const templateRoutes = new Elysia({ prefix: '/templates' })
         const item = await TemplateService.create(user.orgId, body as any);
         return { success: true, item };
       } catch (err: any) {
-        set.status = 400;
-        return { success: false, error: err.message };
+        if (err instanceof TemplateError) {
+          set.status = 400;
+          return { success: false, error: err.message };
+        }
+        console.error('❌ Gagal menyimpan template:', err?.message || err);
+        set.status = 500;
+        return { success: false, error: 'Template gagal disimpan di server. Klik "Sinkronkan dari Meta" untuk memeriksa.' };
       }
     },
     {
@@ -693,8 +702,13 @@ export const templateRoutes = new Elysia({ prefix: '/templates' })
         const item = await TemplateService.update(user.orgId, params.id, body as any);
         return { success: true, item };
       } catch (err: any) {
-        set.status = 400;
-        return { success: false, error: err.message };
+        if (err instanceof TemplateError) {
+          set.status = 400;
+          return { success: false, error: err.message };
+        }
+        console.error('❌ Gagal menyimpan template:', err?.message || err);
+        set.status = 500;
+        return { success: false, error: 'Template gagal disimpan di server. Klik "Sinkronkan dari Meta" untuk memeriksa.' };
       }
     },
     {
@@ -994,6 +1008,10 @@ export const templateRoutes = new Elysia({ prefix: '/templates' })
     } catch (err: any) {
       if (err instanceof TemplateInUseError) {
         set.status = 409;
+        return { success: false, error: err.message };
+      }
+      if (err instanceof TemplateError) {
+        set.status = 400;
         return { success: false, error: err.message };
       }
       console.error('❌ Gagal menghapus template:', err?.message || err);

@@ -1,7 +1,7 @@
 <script lang="ts">
   import Alert from '$lib/components/ui/Alert.svelte';
   import PageHeader from '$lib/components/ui/PageHeader.svelte';
-  import { apiRequest } from '$lib/api/client';
+  import { apiRequest, getApiBaseUrl } from '$lib/api/client';
   import { authStore } from '$lib/stores/auth.svelte';
   import { onMount } from 'svelte';
   import {
@@ -38,6 +38,9 @@
     format?: string;
     text?: string;
     buttons?: Array<{ type: string; text: string; url?: string; phone_number?: string }>;
+    example?: { header_text?: string[]; body_text?: string[][]; header_handle?: string[] };
+    add_security_recommendation?: boolean;
+    code_expiration_minutes?: number;
   }
 
   interface TemplateItem {
@@ -165,6 +168,30 @@
   let formHeaderText = $state('');
   let formBodyText = $state('');
   let formFooterText = $state('');
+  type HeaderType = 'TEXT' | 'IMAGE' | 'VIDEO' | 'DOCUMENT' | 'LOCATION';
+  const MEDIA_HEADERS: Record<string, { label: string; accept: string; hint: string }> = {
+    IMAGE: { label: 'Gambar', accept: '.jpg,.jpeg,.png', hint: 'JPG atau PNG, maksimal 5MB' },
+    VIDEO: { label: 'Video', accept: '.mp4', hint: 'MP4, maksimal 16MB' },
+    DOCUMENT: { label: 'Dokumen', accept: '.pdf', hint: 'PDF, maksimal 50MB' }
+  };
+  let formHeaderType = $state<HeaderType>('TEXT');
+  let formHeaderSample = $state('');
+  let formHeaderMedia = $state<{ url: string; name: string } | null>(null);
+  /** Header type whose sample file is already at Meta (kept when no new file is chosen) */
+  let existingMediaType = $state<string | null>(null);
+  let isUploadingHeader = $state(false);
+  // OTP templates: Meta writes the text, only these can be chosen
+  let formOtpSecurity = $state(true);
+  let formOtpMinutes = $state<number | null>(5);
+  let formOtpButton = $state('Salin kode');
+  let formError = $state<string | null>(null);
+  let editingStatus = $state<TemplateItem['status'] | null>(null);
+  let editingDraft = $state(false);
+  const isOtp = $derived(formCategory === 'AUTHENTICATION');
+
+  /** Saved only in this app, never submitted to Meta */
+  const isDraft = (tpl: TemplateItem) => !/^\d+$/.test(tpl.metaTemplateId || '');
+  const headerType = (tpl: TemplateItem) => (tpl.components?.find((c) => c.type === 'HEADER')?.format || '').toUpperCase();
 
   // Sample variable preview values
   let previewVars = $state<Record<string, string>>({
@@ -182,12 +209,6 @@
       const numB = parseInt(b.replace(/\D/g, ''), 10);
       return numA - numB;
     });
-    for (const v of unique) {
-      if (!previewVars[v]) {
-        const num = v.replace(/\D/g, '');
-        previewVars[v] = num === '1' ? 'Budi Santoso' : num === '2' ? 'INV-2026-08' : `Nilai ${num}`;
-      }
-    }
     return unique;
   });
 
@@ -248,17 +269,61 @@
   }
 
   interface TemplateButton {
-    type: 'URL' | 'QUICK_REPLY' | 'PHONE_NUMBER' | 'COPY_CODE';
+    type: string;
     text: string;
     url?: string;
     phone_number?: string;
     example?: string;
   }
 
+  const MAX_BUTTONS = 10;
+  const KNOWN_BUTTONS = ['URL', 'QUICK_REPLY', 'PHONE_NUMBER', 'COPY_CODE'];
   let formButtons = $state<TemplateButton[]>([]);
 
+  function resetExtraFields() {
+    formHeaderType = 'TEXT';
+    formHeaderSample = '';
+    formHeaderMedia = null;
+    existingMediaType = null;
+    formOtpSecurity = true;
+    formOtpMinutes = 5;
+    formOtpButton = 'Salin kode';
+    formError = null;
+    editingStatus = null;
+    editingDraft = false;
+  }
+
+  async function uploadHeaderFile(e: Event) {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    formError = null;
+    isUploadingHeader = true;
+    try {
+      const data = new FormData();
+      data.append('file', file);
+      const token = authStore.token || localStorage.getItem('wa_crm_token');
+      const res = await fetch(`${getApiBaseUrl()}/media/upload`, {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: data
+      });
+      const out = await res.json().catch(() => ({}));
+      if (res.ok && out.success) {
+        formHeaderMedia = { url: out.mediaUrl, name: file.name };
+      } else {
+        formError = out.error || (res.status === 413 ? 'Ukuran file terlalu besar.' : 'File gagal diunggah.');
+      }
+    } catch {
+      formError = 'File gagal diunggah. Periksa koneksi lalu coba lagi.';
+    } finally {
+      isUploadingHeader = false;
+      input.value = '';
+    }
+  }
+
   function addButton() {
-    if (formButtons.length >= 3) return;
+    if (formButtons.length >= MAX_BUTTONS) return;
     formButtons = [
       ...formButtons,
       {
@@ -283,6 +348,7 @@
     formBodyText = '';
     formFooterText = '';
     formButtons = [];
+    resetExtraFields();
     showModal = true;
   }
 
@@ -302,7 +368,24 @@
     formHeaderText = headerComp?.text || '';
     formBodyText = bodyComp?.text || '';
     formFooterText = footerComp?.text || '';
-    formButtons = (btnComp?.buttons as any[]) || [];
+    // Copy: typing in the form must not change the card behind it
+    formButtons = ((btnComp?.buttons as any[]) || []).map((b) => ({
+      ...b,
+      example: Array.isArray(b.example) ? b.example[0] : b.example
+    }));
+
+    resetExtraFields();
+    editingStatus = tpl.status;
+    editingDraft = isDraft(tpl);
+    formHeaderType = (headerComp?.format?.toUpperCase() as HeaderType) || 'TEXT';
+    formHeaderSample = headerComp?.example?.header_text?.[0] || '';
+    existingMediaType = !editingDraft && MEDIA_HEADERS[formHeaderType] ? formHeaderType : null;
+    (bodyComp?.example?.body_text?.[0] || []).forEach((value, i) => (previewVars[`{{${i + 1}}}`] = value));
+    if (tpl.category === 'AUTHENTICATION') {
+      formOtpSecurity = bodyComp?.add_security_recommendation !== false;
+      formOtpMinutes = footerComp?.code_expiration_minutes ?? (editingDraft ? 5 : null);
+      formOtpButton = btnComp?.buttons?.[0]?.text || 'Salin kode';
+    }
 
     showModal = true;
   }
@@ -312,6 +395,7 @@
       formName = preset.name;
     }
     formCategory = preset.category;
+    formHeaderType = 'TEXT';
     formHeaderText = preset.header;
     formBodyText = preset.body;
     formFooterText = preset.footer;
@@ -331,23 +415,40 @@
 
   async function handleSaveTemplate(e: Event) {
     e.preventDefault();
-    if (!formBodyText.trim()) return;
+    formError = null;
+    if (!isOtp && !formBodyText.trim()) return;
     if (modalMode === 'create' && !formName.trim()) return;
+    const needsFile = !isOtp && !!MEDIA_HEADERS[formHeaderType];
+    if (needsFile && !formHeaderMedia && existingMediaType !== formHeaderType) {
+      formError = 'Pilih file contoh untuk header terlebih dahulu.';
+      return;
+    }
 
     isSubmitting = true;
 
     // Assemble components
     const components: any[] = [];
-    if (formHeaderText.trim()) {
-      components.push({
-        type: 'HEADER',
-        format: 'TEXT',
-        text: formHeaderText.trim()
-      });
+    if (isOtp) {
+      components.push({ type: 'BODY', add_security_recommendation: formOtpSecurity });
+      if (formOtpMinutes) components.push({ type: 'FOOTER', code_expiration_minutes: Number(formOtpMinutes) });
+      components.push({ type: 'BUTTONS', buttons: [{ type: 'OTP', text: formOtpButton.trim() }] });
+    } else {
+    if (formHeaderType === 'TEXT') {
+      if (formHeaderText.trim()) {
+        components.push({
+          type: 'HEADER',
+          format: 'TEXT',
+          text: formHeaderText.trim(),
+          example: { header_text: [formHeaderSample.trim()] }
+        });
+      }
+    } else {
+      components.push({ type: 'HEADER', format: formHeaderType, mediaUrl: formHeaderMedia?.url });
     }
     components.push({
       type: 'BODY',
-      text: formBodyText.trim()
+      text: formBodyText.trim(),
+      example: { body_text: [detectedVariables.map((v) => previewVars[v] || '')] }
     });
     if (formFooterText.trim()) {
       components.push({
@@ -358,18 +459,22 @@
     if (formButtons.length > 0) {
       components.push({
         type: 'BUTTONS',
+        // The server checks the values and tells the user what is wrong
         buttons: formButtons.map((b) => {
-          const btnObj: any = { type: b.type, text: b.text.trim() };
+          if (!KNOWN_BUTTONS.includes(b.type)) return $state.snapshot(b);
+          const btnObj: any = { type: b.type, text: (b.text || '').trim() };
           if (b.type === 'URL') {
-            btnObj.url = (b.url || 'https://example.com').trim();
+            btnObj.url = (b.url || '').trim();
+            btnObj.example = b.example;
           } else if (b.type === 'PHONE_NUMBER') {
-            btnObj.phone_number = (b.phone_number || '+628123456789').trim();
-          } else if (b.type === 'COPY_CODE' && b.example) {
-            btnObj.example = b.example.trim();
+            btnObj.phone_number = (b.phone_number || '').trim();
+          } else if (b.type === 'COPY_CODE') {
+            btnObj.example = (b.example || '').trim();
           }
           return btnObj;
         }),
       });
+    }
     }
 
     if (modalMode === 'create') {
@@ -387,17 +492,14 @@
       if (res.success) {
         showModal = false;
         feedbackMessage = {
-          text: `Template "${formName}" berhasil diajukan dan disimpan!`,
+          text: `Template "${formName}" berhasil diajukan ke Meta. Statusnya berubah setelah ditinjau.`,
           type: 'success'
         };
         setTimeout(() => (feedbackMessage = null), 4000);
         loadTemplates();
       } else {
-        feedbackMessage = {
-          text: res.error || 'Gagal membuat template',
-          type: 'error'
-        };
-        setTimeout(() => (feedbackMessage = null), 4000);
+        // Shown inside the dialog: the page banner is hidden behind it
+        formError = res.error || 'Gagal membuat template';
       }
     } else if (modalMode === 'edit' && editingId) {
       const res = await apiRequest(`/templates/${editingId}`, {
@@ -413,17 +515,14 @@
       if (res.success) {
         showModal = false;
         feedbackMessage = {
-          text: `Template "${formName}" berhasil diperbarui!`,
+          text: `Perubahan template "${formName}" diterima Meta. Template mungkin ditinjau ulang sebelum bisa dipakai.`,
           type: 'success'
         };
         setTimeout(() => (feedbackMessage = null), 4000);
         loadTemplates();
       } else {
-        feedbackMessage = {
-          text: res.error || 'Gagal memperbarui template',
-          type: 'error'
-        };
-        setTimeout(() => (feedbackMessage = null), 4000);
+        // Shown inside the dialog: the page banner is hidden behind it
+        formError = res.error || 'Gagal memperbarui template';
       }
     }
   }
@@ -628,7 +727,7 @@
         <p class="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto mt-1">
           {searchQuery
             ? 'Coba gunakan kata kunci pencarian lain atau reset filter kategori.'
-            : 'Buat template pesan kustom atau klik tombol "Muat Sample Otomatis" untuk memasang template transaksi, notifikasi, dan promo siap pakai.'}
+            : 'Buat template pesan kustom atau muat contoh sebagai draf, lalu ajukan ke Meta.'}
         </p>
       </div>
 
@@ -656,6 +755,8 @@
       {#each filteredTemplates as tpl (tpl.id)}
         {@const header = tpl.components?.find((c) => c.type === 'HEADER')?.text}
         {@const body = tpl.components?.find((c) => c.type === 'BODY')?.text || ''}
+        {@const mediaHeader = MEDIA_HEADERS[headerType(tpl)]?.label || (headerType(tpl) === 'LOCATION' ? 'Lokasi' : '')}
+        {@const draft = isDraft(tpl)}
         {@const footer = tpl.components?.find((c) => c.type === 'FOOTER')?.text}
 
         <div class="bg-white dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800/80 rounded-2xl p-5 flex flex-col justify-between space-y-4 hover:border-slate-300 dark:hover:border-slate-700 transition shadow-sm group">
@@ -698,13 +799,21 @@
               </div>
 
               <!-- Status Pill -->
-              {#if tpl.status === 'APPROVED'}
+              {#if draft}
+                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 shrink-0" title="Belum diajukan ke Meta, belum bisa dikirim">
+                  <Pencil class="w-3 h-3" /> Draf
+                </span>
+              {:else if tpl.status === 'APPROVED'}
                 <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shrink-0">
                   <CheckCircle class="w-3 h-3 text-emerald-600 dark:text-emerald-400" /> Disetujui
                 </span>
               {:else if tpl.status === 'PENDING'}
                 <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 shrink-0">
                   <Clock class="w-3 h-3 text-amber-600 dark:text-amber-400" /> Menunggu
+                </span>
+              {:else if tpl.status === 'PAUSED'}
+                <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 dark:bg-amber-950 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 shrink-0">
+                  <Clock class="w-3 h-3" /> Dijeda Meta
                 </span>
               {:else}
                 <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 dark:bg-rose-950 text-rose-800 dark:text-rose-300 border border-rose-200 dark:border-rose-800 shrink-0">
@@ -715,6 +824,9 @@
 
             <!-- WhatsApp Message Chat Bubble Box -->
             <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-800 dark:text-slate-300 font-sans space-y-2 relative">
+              {#if mediaHeader}
+                <div class="rounded-lg bg-slate-200/70 dark:bg-slate-800 py-3 text-center text-[11px] font-semibold text-slate-500 dark:text-slate-400">Header {mediaHeader}</div>
+              {/if}
               {#if header}
                 <div class="font-bold text-slate-900 dark:text-white border-b border-slate-200/70 dark:border-slate-800/70 pb-1.5 text-xs">
                   {header}
@@ -738,7 +850,7 @@
             <span>Dibuat: {new Date(tpl.createdAt).toLocaleDateString('id-ID')}</span>
 
             <div class="flex items-center gap-1.5">
-              {#if tpl.status === 'APPROVED'}
+              {#if tpl.status === 'APPROVED' && !draft}
                 <button
                   onclick={() => openSendSingleModal(tpl)}
                   class="py-1 px-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 dark:bg-emerald-600 dark:hover:bg-emerald-500 text-white font-bold text-[11px] flex items-center gap-1 shadow-xs transition cursor-pointer"
@@ -754,7 +866,7 @@
                 <button
                   onclick={() => openEditModal(tpl)}
                   class="p-1.5 rounded-lg text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 transition cursor-pointer"
-                  title="Ubah template pesan"
+                  title={draft ? 'Lengkapi dan ajukan ke Meta' : tpl.status === 'PENDING' ? 'Masih ditinjau Meta' : 'Ubah template pesan'}
                 >
                   <Pencil class="w-3.5 h-3.5" />
                 </button>
@@ -888,10 +1000,12 @@
                   <select
                     id="f_lang"
                     bind:value={formLanguage}
-                    class="w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+                    disabled={modalMode === 'edit' && !editingDraft}
+                    class="disabled:opacity-60 w-full px-3 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
                   >
                     <option value="id">Indonesia (id)</option>
                     <option value="en_US">English (en_US)</option>
+                    {#if !['id', 'en_US'].includes(formLanguage)}<option value={formLanguage}>{formLanguage}</option>{/if}
                   </select>
                 </div>
               </div>
@@ -902,7 +1016,8 @@
                 <select
                   id="f_cat"
                   bind:value={formCategory}
-                  class="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+                  disabled={modalMode === 'edit' && !editingDraft && editingStatus === 'APPROVED'}
+                  class="disabled:opacity-60 w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
                 >
                   <option value="UTILITY">UTILITY — Transaksi, Resi, Konfirmasi, Janji Temu</option>
                   <option value="MARKETING">MARKETING — Promosi, Penawaran Diskon, Produk Baru</option>
@@ -910,21 +1025,76 @@
                 </select>
               </div>
 
-              <!-- Header Text (Optional) -->
-              <div>
-                <div class="flex items-center justify-between mb-1">
-                  <label for="f_hdr" class="text-xs font-bold text-slate-700 dark:text-slate-300">
-                    Header Judul (Opsional)
-                  </label>
-                  <span class="text-[10px] text-slate-400">Teks tebal di awal pesan</span>
+              {#if modalMode === 'edit' && !editingDraft}
+                <p class="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] text-amber-800 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300">
+                  Meta membatasi edit template yang sudah disetujui: 1 kali per 24 jam dan 10 kali per 30 hari. Nama dan bahasa tidak bisa diubah.
+                </p>
+              {/if}
+
+              {#if isOtp}
+              <!-- OTP: fixed text by Meta -->
+              <div class="space-y-3 rounded-xl border border-slate-200 p-3.5 dark:border-slate-800">
+                <p class="text-[11px] text-slate-500 dark:text-slate-400">Isi pesan OTP ditentukan oleh Meta dan tidak bisa ditulis sendiri. Anda hanya mengatur pilihan berikut.</p>
+                <label class="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300">
+                  <input type="checkbox" bind:checked={formOtpSecurity} />
+                  Tambahkan peringatan agar kode tidak dibagikan
+                </label>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label for="f_otp_min" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Berlaku (menit, opsional)</label>
+                    <input id="f_otp_min" type="number" min="1" max="90" bind:value={formOtpMinutes} class="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500 disabled:opacity-60" />
+                  </div>
+                  <div>
+                    <label for="f_otp_btn" class="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">Teks tombol</label>
+                    <input id="f_otp_btn" type="text" maxlength="40" bind:value={formOtpButton} class="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500 disabled:opacity-60" />
+                  </div>
                 </div>
-                <input
-                  id="f_hdr"
-                  type="text"
-                  bind:value={formHeaderText}
-                  placeholder="e.g. Konfirmasi Pesanan"
-                  class="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
-                />
+              </div>
+              {:else}
+              <!-- Header (Optional) -->
+              <div class="space-y-2">
+                <label for="f_hdr_type" class="block text-xs font-bold text-slate-700 dark:text-slate-300">Header (Opsional)</label>
+                <select id="f_hdr_type" bind:value={formHeaderType} onchange={() => (formHeaderMedia = null)} class="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500 disabled:opacity-60">
+                  <option value="TEXT">Teks / tanpa header</option>
+                  <option value="IMAGE">Gambar</option>
+                  <option value="VIDEO">Video</option>
+                  <option value="DOCUMENT">Dokumen (PDF)</option>
+                  {#if formHeaderType === 'LOCATION'}<option value="LOCATION">Lokasi</option>{/if}
+                </select>
+                {#if formHeaderType === 'TEXT'}
+                  <input
+                    id="f_hdr"
+                    type="text"
+                    maxlength="60"
+                    aria-label="Teks header"
+                    bind:value={formHeaderText}
+                    placeholder="Contoh: Konfirmasi Pesanan"
+                    class="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500 disabled:opacity-60"
+                  />
+                  {#if formHeaderText.includes('{{1}}')}
+                    <input type="text" aria-label="Contoh isi variabel header" bind:value={formHeaderSample} placeholder="Contoh isi variabel header" class="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500 disabled:opacity-60" />
+                  {/if}
+                {:else if MEDIA_HEADERS[formHeaderType]}
+                  <input
+                    type="file"
+                    aria-label="File contoh header"
+                    accept={MEDIA_HEADERS[formHeaderType].accept}
+                    onchange={uploadHeaderFile}
+                    disabled={isUploadingHeader}
+                    class="block w-full text-xs text-slate-600 dark:text-slate-300 file:mr-3 file:rounded-lg file:border-0 file:bg-indigo-50 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-indigo-700"
+                  />
+                  <p class="text-[11px] text-slate-500 dark:text-slate-400">
+                    {#if isUploadingHeader}
+                      Mengunggah file...
+                    {:else if formHeaderMedia}
+                      File contoh: {formHeaderMedia.name}
+                    {:else if existingMediaType === formHeaderType}
+                      File yang sekarang tetap dipakai kalau Anda tidak memilih file baru.
+                    {:else}
+                      Pilih file contoh untuk ditinjau Meta. {MEDIA_HEADERS[formHeaderType].hint}.
+                    {/if}
+                  </p>
+                {/if}
               </div>
 
               <!-- Body Message Text (Required) -->
@@ -951,6 +1121,7 @@
                 <textarea
                   id="f_body"
                   rows="5"
+                  maxlength="1024"
                   bind:value={formBodyText}
                   placeholder="Halo &#123;&#123;1&#125;&#125;, pesanan #&#123;&#123;2&#125;&#125; Anda sebesar Rp &#123;&#123;3&#125;&#125; telah kami terima."
                   class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500 leading-relaxed font-sans"
@@ -969,6 +1140,7 @@
                 <input
                   id="f_ftr"
                   type="text"
+                  maxlength="60"
                   bind:value={formFooterText}
                   placeholder="e.g. Layanan Pelanggan Resmi WhatsApp"
                   class="w-full px-3.5 py-2 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
@@ -981,11 +1153,11 @@
                   <div>
                     <span class="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                       <Link class="w-3.5 h-3.5 text-indigo-500" />
-                      Tombol Interaktif (Maksimal 3 Tombol)
+                      Tombol Interaktif (Maksimal {MAX_BUTTONS} Tombol)
                     </span>
                     <p class="text-[10px] text-slate-400">Tambahkan tombol URL website, balasan cepat, atau panggilan telepon</p>
                   </div>
-                  {#if formButtons.length < 3}
+                  {#if formButtons.length < MAX_BUTTONS}
                     <button
                       type="button"
                       onclick={addButton}
@@ -1027,6 +1199,7 @@
                               <option value="QUICK_REPLY">Balasan Cepat (Quick Reply)</option>
                               <option value="PHONE_NUMBER">Nomor Telepon (Call)</option>
                               <option value="COPY_CODE">Salin Kode Promo (Copy Code)</option>
+                              {#if !KNOWN_BUTTONS.includes(btn.type)}<option value={btn.type}>{btn.type}</option>{/if}
                             </select>
                           </div>
 
@@ -1036,7 +1209,9 @@
                               id={`btn_text_${idx}`}
                               type="text"
                               bind:value={btn.text}
-                              placeholder="e.g. Kunjungi Website"
+                              placeholder={btn.type === 'COPY_CODE' ? 'Ditentukan oleh Meta' : 'Contoh: Kunjungi Website'}
+                              disabled={btn.type === 'COPY_CODE'}
+                              maxlength="40"
                               class="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs text-slate-900 dark:text-white"
                               required
                             />
@@ -1073,7 +1248,9 @@
                                 id={`btn_code_${idx}`}
                                 type="text"
                                 bind:value={btn.example}
-                                placeholder="e.g. DISKON30"
+                                placeholder="Contoh: DISKON30"
+                                maxlength="20"
+                                required
                                 class="w-full px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs font-mono text-slate-900 dark:text-white"
                               />
                             </div>
@@ -1084,6 +1261,7 @@
                   </div>
                 {/if}
               </div>
+              {/if}
             </div>
 
             <!-- Live WhatsApp Preview (Right 5 Cols) -->
@@ -1101,21 +1279,28 @@
                 <div class="rounded-2xl bg-[#0b141a] dark:bg-slate-950 border border-slate-800 p-4 shadow-inner min-h-[260px] flex flex-col justify-between">
                   <!-- Chat Bubble -->
                   <div class="bg-[#202c33] text-[#e9edef] rounded-2xl rounded-tl-xs p-3.5 text-xs shadow-md space-y-2 border border-slate-700/50">
-                    {#if formHeaderText}
+                    {#if !isOtp && formHeaderType !== 'TEXT'}
+                      <div class="rounded-lg bg-slate-700/60 py-6 text-center text-slate-300">{MEDIA_HEADERS[formHeaderType]?.label || 'Lokasi'}</div>
+                    {/if}
+                    {#if !isOtp && formHeaderType === 'TEXT' && formHeaderText}
                       <div class="font-bold text-white text-xs border-b border-slate-700 pb-1.5">
-                        {formHeaderText}
+                        {formHeaderText.replaceAll('{{1}}', formHeaderSample || '{{1}}')}
                       </div>
                     {/if}
 
                     <div class="leading-relaxed whitespace-pre-wrap font-sans text-xs">
-                      {#if formBodyText}
+                      {#if isOtp}
+                        <b>123456</b> adalah kode verifikasi Anda.{formOtpSecurity ? ' Demi keamanan, jangan bagikan kode ini.' : ''}
+                      {:else if formBodyText}
                         {renderPreview(formBodyText, true)}
                       {:else}
                         <span class="text-slate-500 italic">Isi template akan muncul di sini...</span>
                       {/if}
                     </div>
 
-                    {#if formFooterText}
+                    {#if isOtp && formOtpMinutes}
+                      <div class="text-[10px] text-slate-400 pt-1">Kode berlaku {formOtpMinutes} menit.</div>
+                    {:else if !isOtp && formFooterText}
                       <div class="text-[10px] text-slate-400 pt-1 border-t border-slate-700/60">
                         {formFooterText}
                       </div>
@@ -1127,7 +1312,9 @@
                     </div>
 
                     <!-- Interactive Buttons in Preview Bubble -->
-                    {#if formButtons.length > 0}
+                    {#if isOtp}
+                      <div class="pt-2 border-t border-slate-700/60 text-center font-bold text-[#53bdeb]">{formOtpButton || 'Salin kode'}</div>
+                    {:else if formButtons.length > 0}
                       <div class="pt-2 border-t border-slate-700/60 space-y-1.5">
                         {#each formButtons as btn}
                           <div class="py-1.5 px-3 rounded-lg bg-[#2a3942] hover:bg-[#32444f] text-[#53bdeb] text-xs font-bold text-center flex items-center justify-center gap-1.5 transition">
@@ -1140,7 +1327,7 @@
                             {:else}
                               <MessageSquare class="w-3.5 h-3.5" />
                             {/if}
-                            <span>{btn.text || 'Tombol Aksi'}</span>
+                            <span>{btn.type === 'COPY_CODE' ? 'Salin kode' : btn.text || 'Tombol Aksi'}</span>
                           </div>
                         {/each}
                       </div>
@@ -1148,13 +1335,14 @@
                   </div>
 
                   <!-- Dynamic Simulation Variables Inputs -->
+                  {#if !isOtp}
                   <div class="mt-4 pt-3 border-t border-slate-800 text-[10px] text-slate-400 space-y-2">
                     <div class="font-bold text-slate-300 flex items-center justify-between">
                       <span class="flex items-center gap-1 text-emerald-400 font-bold">
                         <HelpCircle class="w-3.5 h-3.5" />
-                        Isi Nilai Uji Coba ({detectedVariables.length} Variabel):
+                        Contoh Isi untuk Meta ({detectedVariables.length} Variabel):
                       </span>
-                      <span class="text-[9px] text-slate-500 font-normal">Edit untuk lihat di live preview</span>
+                      <span class="text-[9px] text-slate-500 font-normal">Dikirim ke Meta sebagai contoh</span>
                     </div>
 
                     {#if detectedVariables.length > 0}
@@ -1177,11 +1365,18 @@
                       </div>
                     {/if}
                   </div>
+                  {/if}
                 </div>
               </div>
             </div>
           </div>
         </div>
+
+        {#if formError}
+          <div class="px-6 pt-3 shrink-0">
+            <Alert tone="error" message={formError} ondismiss={() => (formError = null)} />
+          </div>
+        {/if}
 
         <!-- Sticky Footer Modal Action Buttons -->
         <div class="px-6 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/90 flex items-center justify-end gap-3 shrink-0 sticky bottom-0 z-10">
@@ -1194,11 +1389,11 @@
           </button>
           <button
             type="submit"
-            disabled={isSubmitting}
+            disabled={isSubmitting || isUploadingHeader}
             class="py-2 px-5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-2 shadow-sm shadow-emerald-500/20 transition cursor-pointer disabled:opacity-60"
           >
             <Send class="w-3.5 h-3.5" />
-            <span>{isSubmitting ? 'Memproses...' : modalMode === 'create' ? 'Ajukan Template ke Meta' : 'Simpan Perubahan'}</span>
+            <span>{isSubmitting ? 'Memproses...' : modalMode === 'create' || editingDraft ? 'Ajukan Template ke Meta' : 'Kirim Perubahan ke Meta'}</span>
           </button>
         </div>
       </form>
