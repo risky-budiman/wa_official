@@ -4,6 +4,7 @@
 
 import type { OperatingHoursConfig } from '../db/schema/organizations';
 import {
+  FALLBACK_GEMINI_MODELS,
   geminiMemory,
   rankGeminiModels,
   isRetiredModelError,
@@ -143,7 +144,7 @@ export class AiAgentService {
     } catch (err: any) {
       console.warn('Could not query dynamic Gemini models:', err.message);
     }
-    return ['gemini-2.0-flash', 'gemini-1.5-flash-latest', 'gemini-1.5-flash-8b', 'gemini-pro'];
+    return FALLBACK_GEMINI_MODELS;
   }
 
   /**
@@ -165,8 +166,11 @@ export class AiAgentService {
     const userModel = params.model ? params.model.replace(/^models\//, '') : '';
     const availableModels = await this.getAvailableGeminiModels(apiKey);
 
-    // Chosen model → last model that worked → newest stable flash …; retired models skipped; max 4 tries
+    // Flash-Lite only: chosen model → last model that worked → newest stable …; retired models skipped; max 4 tries
     const uniqueModels = geminiMemory.plan(apiKey, availableModels, userModel || undefined);
+    if (uniqueModels.length === 0) {
+      throw new Error('Gemini API Error: API key ini tidak punya akses ke model Gemini Flash-Lite.');
+    }
 
     const contents: any[] = [];
 
@@ -278,7 +282,7 @@ export class AiAgentService {
         ' Kuota API key Gemini habis. Tunggu kuota direset, aktifkan billing di Google AI Studio, atau pakai API key lain.';
     } else if (failures.every((f) => f.quota || f.transient)) {
       hint =
-        ' Sebagian model kuotanya habis dan sisanya sedang sibuk. Coba lagi sebentar, atau pilih model yang masih ada kuotanya (mis. varian flash-lite) di Pengaturan AI.';
+        ' Sebagian model kuotanya habis dan sisanya sedang sibuk. Coba lagi sebentar.';
     }
     throw new Error(`Gemini API Error: ${detail}.${hint}`);
   }

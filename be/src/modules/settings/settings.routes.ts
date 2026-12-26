@@ -1323,7 +1323,7 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
       triggerMode: 'ALWAYS',
       mode: 'AI_ASSISTANT',
       provider: 'gemini',
-      model: 'gemini-2.0-flash',
+      model: 'gemini-3.5-flash-lite',
       systemPrompt: '',
       staticMessage: '',
     };

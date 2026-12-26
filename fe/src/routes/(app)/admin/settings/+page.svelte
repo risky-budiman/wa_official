@@ -113,7 +113,7 @@
     mode: 'AI_ASSISTANT' as 'AI_ASSISTANT' | 'STATIC_MESSAGE',
     provider: 'gemini' as 'gemini' | 'openai',
     apiKey: '',
-    model: 'gemini-2.0-flash',
+    model: 'gemini-3.5-flash-lite',
     systemPrompt: '',
     staticMessage: 'Halo! Layanan kami saat ini sedang berada di luar jam operasional. Pesan Anda telah kami terima dan akan segera dibalas oleh tim kami saat jam kerja dimulai. Terima kasih! 🙏',
   });
@@ -263,7 +263,7 @@ LOGIKA & KETERAMPILAN KHUSUS (SKILLS):
             mode: a.mode || 'AI_ASSISTANT',
             provider: a.provider || 'gemini',
             apiKey: a.apiKey || '',
-            model: a.model || 'gemini-2.0-flash',
+            model: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite'].includes(a.model) || (a.provider && a.provider !== 'gemini') ? a.model : 'gemini-3.5-flash-lite',
             systemPrompt: a.systemPrompt || '',
             staticMessage: a.staticMessage || 'Halo! Layanan kami saat ini sedang berada di luar jam operasional. Pesan Anda telah kami terima dan akan segera dibalas oleh tim kami saat jam kerja dimulai. Terima kasih! 🙏',
           };
@@ -319,7 +319,7 @@ LOGIKA & KETERAMPILAN KHUSUS (SKILLS):
           systemPrompt: aiAgentConfig.systemPrompt,
           userMessage: aiTestUserMessage,
           apiKey: aiAgentConfig.apiKey || undefined,
-          model: aiAgentConfig.model || 'gemini-2.0-flash',
+          model: aiAgentConfig.model || 'gemini-3.5-flash-lite',
         }),
       });
       isTestingAi = false;
@@ -1388,9 +1388,8 @@ LOGIKA & KETERAMPILAN KHUSUS (SKILLS):
                       bind:value={aiAgentConfig.model}
                       class="ui-input"
                     >
-                      <option value="gemini-2.0-flash">Google Gemini 2.0 Flash (Rekomendasi - Cepat & Cerdas)</option>
-                      <option value="gemini-1.5-flash-latest">Google Gemini 1.5 Flash (Stabil)</option>
-                      <option value="gemini-2.5-flash">Google Gemini 2.5 Flash (Generasi Terbaru)</option>
+                      <option value="gemini-3.5-flash-lite">Google Gemini 3.5 Flash-Lite (Terbaru - Disarankan)</option>
+                      <option value="gemini-3.1-flash-lite">Google Gemini 3.1 Flash-Lite (Cadangan)</option>
                     </select>
                   </div>
 

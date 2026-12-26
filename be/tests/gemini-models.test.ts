@@ -19,21 +19,20 @@ const LIST = [
   'gemini-flash-latest',
   'gemini-flash-lite-latest',
   'gemini-3.8-flash',
-  'gemini-3.8-flash-lite',
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-3.1-flash-lite-image',
+  'gemini-3.8-flash-lite-tts',
   'gemini-3.8-pro-preview',
   'text-embedding-004',
   'gemini-2.0-flash-exp-image-generation',
 ];
 
 describe('rankGeminiModels', () => {
-  test('newest stable flash first, aliases last, non-chat models dropped', () => {
+  test('only Flash-Lite chat models, newest first, aliases last', () => {
     expect(rankGeminiModels(LIST)).toEqual([
-      'gemini-3.8-flash',
-      'gemini-3.8-flash-lite',
-      'gemini-2.5-flash',
-      'gemini-2.5-pro',
-      'gemini-3.8-pro-preview',
-      'gemini-flash-latest',
+      'gemini-3.5-flash-lite',
+      'gemini-3.1-flash-lite',
       'gemini-flash-lite-latest',
     ]);
   });
@@ -49,25 +48,34 @@ describe('isRetiredModelError', () => {
 describe('geminiMemory.plan', () => {
   test('retired models are skipped and the last good model goes first', () => {
     const key = 'test-key-abcdefghijkl';
-    geminiMemory.retire(key, 'gemini-3.8-flash');
+    geminiMemory.retire(key, 'gemini-3.5-flash-lite');
     geminiMemory.remember(key, 'gemini-flash-lite-latest');
     expect(geminiMemory.plan(key, LIST)).toEqual([
       'gemini-flash-lite-latest',
-      'gemini-3.8-flash-lite',
-      'gemini-2.5-flash',
-      'gemini-2.5-pro',
+      'gemini-3.1-flash-lite',
     ]);
   });
   test('an explicitly chosen model is tried first', () => {
-    expect(geminiMemory.plan('other-key-123456789012', LIST, 'gemini-2.5-pro')[0]).toBe('gemini-2.5-pro');
+    expect(geminiMemory.plan('other-key-123456789012', LIST, 'gemini-3.1-flash-lite')[0]).toBe('gemini-3.1-flash-lite');
+  });
+  test('a saved model that is not Flash-Lite is never called', () => {
+    const key = 'lite-key-123456789012';
+    geminiMemory.remember(key, 'gemini-3.8-flash');
+    expect(geminiMemory.plan(key, LIST, 'gemini-2.5-pro')).toEqual([
+      'gemini-3.5-flash-lite',
+      'gemini-3.1-flash-lite',
+      'gemini-flash-lite-latest',
+    ]);
+    expect(geminiMemory.plan(key, ['gemini-3.8-flash'], 'gemini-3.8-flash')).toEqual([]);
   });
   test('recently overloaded models move behind the others', () => {
     const key = 'busy-key-zyxwvutsrqpo';
-    geminiMemory.markBusy(key, 'gemini-2.5-pro');
-    geminiMemory.markBusy(key, 'gemini-3.8-flash');
-    const plan = geminiMemory.plan(key, LIST, 'gemini-2.5-pro');
-    expect(plan.slice(0, 2)).toEqual(['gemini-3.8-flash-lite', 'gemini-2.5-flash']);
-    expect(plan).toHaveLength(4);
+    geminiMemory.markBusy(key, 'gemini-3.5-flash-lite');
+    expect(geminiMemory.plan(key, LIST, 'gemini-3.5-flash-lite')).toEqual([
+      'gemini-3.1-flash-lite',
+      'gemini-flash-lite-latest',
+      'gemini-3.5-flash-lite',
+    ]);
   });
 });
 
@@ -106,7 +114,7 @@ describe('isTransientGeminiError', () => {
   test('everything on cooldown → still tried rather than giving up', () => {
     const key = 'cool-key-mnbvcxzlkjhg';
     for (const m of LIST) geminiMemory.retire(key, m, 60_000);
-    expect(geminiMemory.plan(key, LIST)[0]).toBe('gemini-3.8-flash');
+    expect(geminiMemory.plan(key, LIST)[0]).toBe('gemini-3.5-flash-lite');
   });
   test('backoff grows and has jitter bounds', () => {
     for (let i = 0; i < 20; i++) {

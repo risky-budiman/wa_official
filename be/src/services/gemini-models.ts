@@ -6,6 +6,20 @@
 
 const SKIP = /(tts|image|embedding|aqa|live|audio|vision|learnlm|imagen|veo|gemma|robotics|computer-use|native)/i;
 
+/** Used when no Flash-Lite model has been chosen in the AI settings. */
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
+/** Tried when Google's model list cannot be read. */
+export const FALLBACK_GEMINI_MODELS = [DEFAULT_GEMINI_MODEL, 'gemini-3.1-flash-lite'];
+
+/**
+ * Only Flash-Lite text models are ever called: on the free tier they allow ~500 requests a day,
+ * the other Flash models ~20, so falling back to those just burns their quota.
+ */
+export function isFlashLiteModel(name: string): boolean {
+  return /^gemini-.*flash-lite/.test(name) && !SKIP.test(name);
+}
+
 /** Version number in a model name: gemini-2.5-flash → 2.5, gemini-flash-latest → 0 (alias). */
 function versionOf(name: string): number {
   const m = name.match(/gemini-(\d+(?:\.\d+)?)/);
@@ -13,20 +27,19 @@ function versionOf(name: string): number {
 }
 
 /**
- * Text-chat models, best first: newest version; stable before preview/experimental;
- * "flash" before "flash-lite" before "pro" (speed/cost for chat replies); aliases last.
+ * Flash-Lite chat models, best first: stable before preview/experimental; newest version;
+ * aliases last. Every other model is dropped.
  */
 export function rankGeminiModels(available: string[]): string[] {
   const usable = available
     .map((n) => n.replace(/^models\//, ''))
-    .filter((n) => n.startsWith('gemini') && !SKIP.test(n));
-  const tier = (n: string) => (/flash-lite/.test(n) ? 1 : /flash/.test(n) ? 0 : /pro/.test(n) ? 2 : 3);
+    .filter(isFlashLiteModel);
   const unstable = (n: string) => (/(preview|exp|experimental)/.test(n) ? 1 : 0);
   return Array.from(new Set(usable)).sort((a, b) => {
     const va = versionOf(a);
     const vb = versionOf(b);
     if ((va === 0) !== (vb === 0)) return va === 0 ? 1 : -1; // aliases after explicit versions
-    return unstable(a) - unstable(b) || vb - va || tier(a) - tier(b) || a.localeCompare(b);
+    return unstable(a) - unstable(b) || vb - va || a.localeCompare(b);
   });
 }
 
@@ -128,7 +141,7 @@ export const geminiMemory = {
     busyUntil.set(`${keyId(apiKey)}:${model}`, Date.now() + BUSY_COOLDOWN);
   },
   /**
-   * Order to try: preferred (if usable) → last model that worked → ranked list; retired skipped;
+   * Flash-Lite only. Order to try: preferred (if usable) → last model that worked → ranked list; retired skipped;
    * models that were overloaded in the last minutes go after the others; max 4.
    */
   plan(apiKey: string, available: string[], preferred?: string): string[] {
@@ -138,7 +151,7 @@ export const geminiMemory = {
     const isBusy = (m: string) => (busyUntil.get(`${k}:${m}`) || 0) > now;
     const ranked = rankGeminiModels(available);
     const candidates = Array.from(
-      new Set([preferred, lastGood.get(k), ...ranked].filter((m): m is string => !!m && available.includes(m)))
+      new Set([preferred, lastGood.get(k), ...ranked].filter((m): m is string => !!m && isFlashLiteModel(m) && available.includes(m)))
     );
     let order = candidates.filter((m) => !isRetired(m));
     // Everything is on cooldown (e.g. quota used up): still try, in case billing/quota changed meanwhile

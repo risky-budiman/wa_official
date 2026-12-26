@@ -32,7 +32,7 @@ Silakan balas dengan angka:
     mode: 'AI_ASSISTANT' as Fallback,
     provider: 'gemini' as Provider,
     apiKey: '',
-    model: 'gemini-2.0-flash',
+    model: 'gemini-3.5-flash-lite',
     baseUrl: '',
     systemPrompt: '',
     staticMessage: '',
@@ -86,9 +86,9 @@ Silakan balas dengan angka:
 
   const providerModels: Record<Provider, { id: string; label: string }[]> = {
     gemini: [
-      { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash — cepat & hemat (disarankan)' },
-      { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash' },
-      { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro — penalaran lebih dalam' },
+      // The server only calls Flash-Lite models for Gemini
+      { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite — terbaru (disarankan)' },
+      { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite — cadangan' },
     ],
     openai: [
       { id: 'gpt-4o-mini', label: 'GPT-4o mini — cepat & hemat (disarankan)' },
@@ -173,13 +173,15 @@ Cara menjawab:
           mode: ['AI_ASSISTANT', 'STATIC_MESSAGE', 'NONE'].includes(a.mode) ? a.mode : 'AI_ASSISTANT',
           provider: (['gemini', 'openai', 'claude', 'custom_llm'].includes(a.provider) ? a.provider : 'gemini') as Provider,
           apiKey: '',
-          model: a.model || providerModels[(a.provider as Provider) || 'gemini']?.[0]?.id || 'gemini-2.0-flash',
+          model: a.model || providerModels[(a.provider as Provider) || 'gemini']?.[0]?.id || 'gemini-3.5-flash-lite',
           baseUrl: a.baseUrl || '',
           systemPrompt: a.systemPrompt || '',
           staticMessage: a.staticMessage || '',
         };
         // retired Claude 3.x ids → current default
         if (ai.provider === 'claude' && /^claude-(3|2|instant)/.test(ai.model)) ai.model = 'claude-opus-5-5';
+        // Gemini: anything outside the Flash-Lite list → current default
+        if (ai.provider === 'gemini' && !providerModels.gemini.some((m) => m.id === ai.model)) ai.model = providerModels.gemini[0].id;
         hasApiKey = !!a.hasApiKey;
         apiKeyHint = a.apiKeyHint || '';
       }
@@ -736,7 +738,7 @@ Cara menjawab:
                     onchange={(e) => { const v = (e.target as HTMLSelectElement).value; if (v === '__custom') { customModelMode = true; } else { customModelMode = false; ai.model = v; } }}
                   >
                     {#each providerModels[ai.provider] as m}<option value={m.id}>{m.label}</option>{/each}
-                    <option value="__custom">Model lain (ketik manual)…</option>
+                    {#if ai.provider !== 'gemini'}<option value="__custom">Model lain (ketik manual)…</option>{/if}
                   </select>
                   {#if customModelMode || isCustomModel}
                     <input class="ui-input font-mono text-sm" bind:value={ai.model} placeholder="nama-model" aria-label="Nama model" />
